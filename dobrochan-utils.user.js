@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Dobrochan Utils
 // @namespace    https://rf.dobrochan.net/
-// @version      0.3.0
-// @description  Дополнения к Dollchan: история черновиков, метки ответов и скролл-карта собственных постов и ответов на Dobrochan.
+// @version      0.3.1
+// @description  Дополнения к Dollchan: история черновиков, метки ответов и интерактивная скролл-карта собственных постов и ответов на Dobrochan.
 // @author       Dobrochan userscript
 // @match        *://rf.dobrochan.net/vichan/*
 // @match        https://rf.dobrochan.net/*
@@ -1511,7 +1511,7 @@
     // Dollchan post annotations and document overview, independent of draft storage.
     function installPostIndicators() {
         const MAP_ID = 'ddh-scroll-map';
-        const MAP_WIDTH = 10;
+        const MAP_WIDTH = 15;
         const MARK_HEIGHT = 2;
         const MAP_BACKGROUND = '#EBDDCD';
         const REPLY_COLOR = '#3D9654';
@@ -1523,9 +1523,47 @@
         const root = document.documentElement;
         if (document.getElementById(MAP_ID)) return;
 
-        const rail = document.createElement('canvas');
+        // A non-interactive rail with individually interactive marks: empty space
+        // passes pointer events through to the page and never triggers scrolling.
+        const style = document.createElement('style');
+        style.id = `${MAP_ID}-style`;
+        style.textContent = `
+            #${MAP_ID} > .ddh-scroll-map-mark {
+                all: unset;
+                position: absolute;
+                left: 0;
+                width: 100%;
+                height: ${MARK_HEIGHT}px;
+                box-sizing: border-box;
+                transform: translateY(-50%);
+                display: block;
+                cursor: pointer;
+                pointer-events: auto;
+                background: ${REPLY_COLOR};
+                z-index: 1;
+                border-radius: 0;
+                transition: height 120ms ease-out, border-radius 120ms ease-out;
+            }
+            #${MAP_ID} > .ddh-scroll-map-mark[data-kind="own"] {
+                background: ${MY_POST_COLOR};
+                z-index: 2;
+            }
+            #${MAP_ID} > .ddh-scroll-map-mark:hover,
+            #${MAP_ID} > .ddh-scroll-map-mark:focus-visible {
+                height: 8px;
+                border-radius: 4px;
+                z-index: 3;
+            }
+            @media (prefers-reduced-motion: reduce) {
+                #${MAP_ID} > .ddh-scroll-map-mark { transition: none; }
+            }
+        `;
+        document.head.appendChild(style);
+
+        const rail = document.createElement('div');
         rail.id = MAP_ID;
-        rail.setAttribute('aria-hidden', 'true');
+        rail.setAttribute('role', 'group');
+        rail.setAttribute('aria-label', 'Карта ответов и собственных постов');
         Object.assign(rail.style, {
             position: 'fixed',
             top: '0',
@@ -1537,15 +1575,49 @@
             border: '0',
             backgroundColor: MAP_BACKGROUND,
             boxSizing: 'border-box',
+            overflow: 'hidden',
             pointerEvents: 'none',
             userSelect: 'none',
             zIndex: '9998',
             display: 'none'
         });
         document.body.appendChild(rail);
-        const ctx = rail.getContext('2d');
+        const markers = new Map();
         let refreshTimer = null;
         let refreshFrame = null;
+
+        function getMarker(post) {
+            let marker = markers.get(post);
+            if (marker) return marker;
+            marker = document.createElement('button');
+            marker.type = 'button';
+            marker.className = 'ddh-scroll-map-mark';
+            // Avoid adding potentially hundreds of tab stops to the page.
+            marker.tabIndex = -1;
+            marker.addEventListener('mousedown', event => {
+                // Clicking a mark should not take focus away from the posting form.
+                if (event.button === 0) event.preventDefault();
+                event.stopPropagation();
+            });
+            marker.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!post.isConnected || !post.getClientRects().length ||
+                    post.closest('.de-pview, .de-post-hiddencontent')) {
+                    scheduleRefresh();
+                    return;
+                }
+                const scrolling = document.scrollingElement || root;
+                const top = Math.max(0, post.getBoundingClientRect().top + scrolling.scrollTop - 12);
+                window.scrollTo({
+                    top,
+                    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+                });
+            });
+            markers.set(post, marker);
+            rail.appendChild(marker);
+            return marker;
+        }
 
         function annotateReplies() {
             for (const intro of document.querySelectorAll(REPLY_INTRO_SELECTOR)) {
@@ -1562,7 +1634,6 @@
         }
 
         function drawMap() {
-            if (!ctx) return;
             const scrolling = document.scrollingElement || root;
             const height = Math.min(window.innerHeight, root.clientHeight || window.innerHeight);
             const fullHeight = scrolling.scrollHeight;
@@ -1578,17 +1649,12 @@
             rail.style.height = `${height}px`;
             rail.style.display = 'block';
 
-            // Use device-pixel backing storage to keep the 2 CSS-px marks crisp at HiDPI.
+            // Snap the resting marks to device pixels for crisp 2 CSS-px lines.
             const dpr = window.devicePixelRatio || 1;
-            const pixelWidth = Math.max(1, Math.round(MAP_WIDTH * dpr));
-            const pixelHeight = Math.max(1, Math.round(height * dpr));
-            if (rail.width !== pixelWidth) rail.width = pixelWidth;
-            if (rail.height !== pixelHeight) rail.height = pixelHeight;
-            const markPixels = Math.min(pixelHeight, Math.max(1, Math.round(MARK_HEIGHT * pixelHeight / height)));
-            const available = pixelHeight - markPixels;
+            const markHeight = Math.min(height, MARK_HEIGHT);
+            const available = height - markHeight;
             const scrollTop = scrolling.scrollTop;
-            const own = [];
-            const replies = [];
+            const seen = new Set();
 
             for (const post of document.querySelectorAll(POST_SELECTOR)) {
                 // Dollchan can create previews/clones; the map only represents in-thread posts.
@@ -1597,17 +1663,23 @@
                 if (rect.height <= 0 || rect.width <= 0 || !post.getClientRects().length) continue;
                 if (getComputedStyle(post).visibility !== 'visible') continue;
                 const position = Math.max(0, Math.min(1, (rect.top + scrollTop) / fullHeight));
-                const y = Math.round(position * available);
-                (post.classList.contains('de-mypost') ? own : replies).push(y);
+                const y = Math.round(position * available * dpr) / dpr + markHeight / 2;
+                const own = post.classList.contains('de-mypost');
+                const marker = getMarker(post);
+                seen.add(post);
+                marker.style.top = `${y}px`;
+                marker.dataset.kind = own ? 'own' : 'reply';
+                const postId = post.id.match(/\d+$/)?.[0];
+                marker.setAttribute('aria-label', `${own ? 'Свой пост' : 'Ответ'}${postId ? ` №${postId}` : ''}`);
             }
 
-            ctx.fillStyle = MAP_BACKGROUND;
-            ctx.fillRect(0, 0, pixelWidth, pixelHeight);
-            ctx.fillStyle = REPLY_COLOR;
-            for (const y of replies) ctx.fillRect(0, y, pixelWidth, markPixels);
-            // Own posts win when marks overlap or a post belongs to both categories.
-            ctx.fillStyle = MY_POST_COLOR;
-            for (const y of own) ctx.fillRect(0, y, pixelWidth, markPixels);
+            // Own posts retain visual priority when resting marks overlap.
+            // Retain existing elements to avoid losing hover state during refreshes.
+            for (const [post, marker] of markers) {
+                if (seen.has(post)) continue;
+                marker.remove();
+                markers.delete(post);
+            }
         }
 
         function refresh() {
