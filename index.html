@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Dobrochan Draft History — userscript для Tampermonkey, который автоматически сохраняет текст формы постинга на Dobrochan и позволяет восстановить черновики после закрытия вкладки или браузера.">
-  <title>Dobrochan Draft History</title>
+  <meta name="description" content="Dobrochan Utils — дополнения к Dollchan: история черновиков, метки ответов и скролл-карта собственных постов.">
+  <title>Dobrochan Utils</title>
   <style>
     :root {
       --bg: #ffffff;
@@ -93,7 +93,6 @@
     .button {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
       min-height: 38px;
       padding: 7px 14px;
       border: 1px solid var(--border);
@@ -106,8 +105,6 @@
     }
 
     .button:hover { filter: brightness(.98); }
-
-    .button svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
 
     .button.primary {
       border-color: rgba(27,31,36,.15);
@@ -190,6 +187,15 @@
       font-size: 13px;
     }
 
+    .mark {
+      display: inline-block;
+      width: 10px;
+      height: 2px;
+      vertical-align: middle;
+    }
+    .mark.reply { background: #3D9654; }
+    .mark.own { background: #C97933; }
+
     footer {
       margin-top: 32px;
       padding-top: 20px;
@@ -208,46 +214,49 @@
 <body>
   <div class="page">
     <header class="header">
-      <p class="eyebrow">Userscript для Tampermonkey · v0.2.2</p>
-      <h1>Dobrochan Draft History</h1>
-      <p class="lead">
-        Небольшой userscript для Tampermonkey, добавляющий локальную историю черновиков к форме постинга Dobrochan.
-      </p>
+      <p class="eyebrow">Userscript для Tampermonkey · v0.3.0</p>
+      <h1>Dobrochan Utils</h1>
+      <p class="lead">Набор дополнений к Dollchan для Dobrochan.</p>
 
       <div class="actions">
-        <a class="button primary" href="./dobrochan_draft_history_v0_2.user.js">Установить userscript</a>
+        <a class="button primary" href="./dobrochan-utils.user.js">Установить userscript</a>
         <a class="button" href="#install">Инструкция</a>
-        <a class="button" href="https://github.com/drizzle-mizzle/dobrochan-drafts-history" target="_blank" rel="noopener noreferrer">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 4.03c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-          Исходный код
-        </a>
+        <a class="button" href="#how">Как работает</a>
       </div>
 
       <div class="meta">
-        Требуется Tampermonkey. Скрипт работает на <code>rf.dobrochan.net/vichan/*</code>
-        и рассчитан на совместную работу с Dollchan.
+        Требуются Tampermonkey и Dollchan. Для сайта <code>rf.dobrochan.net</code>.
       </div>
     </header>
 
     <main>
       <section>
         <h2>Что умеет скрипт</h2>
+        <h3>История ввода</h3>
         <ul>
-          <li>Сохраняет вводимый текст и историю его изменений, в том числе при закрытии страницы или браузера.</li>
-          <li>Хранит отдельный буфер для каждой формы ввода, может работать с несколькими вкладками одновременно.</li>
-          <li>Показывает общую историю черновиков из разных тредов в отдельном плавающем окне.</li>
-          <li>После перезапуска страницы или браузера автоматически восстанавливает незаконченный черновик.</li>
+          <li>Автоматически сохраняет текст формы постинга при редактировании, скрытии или закрытии страницы.</li>
+          <li>Ведёт независимые черновики для каждой вкладки, даже если открыт один и тот же тред.</li>
+          <li>Пытается восстановить текст после перезагрузки страницы или перезапуска браузера.</li>
+          <li>Различает статусы «Активный», «Отправлен» и «Брошен».</li>
+          <li>Показывает историю всех тредов в плавающем окне, которое не мешает продолжать писать.</li>
+          <li>Позволяет копировать текст, возвращать его в форму и обращаться к предыдущим версиям.</li>
         </ul>
-
         <figure class="screenshot">
           <img src="./screenshot.png" alt="Окно истории ввода рядом с формой постинга Dobrochan">
+          <figcaption>История ввода в плавающем окне.</figcaption>
         </figure>
+        <h3>Навигация по треду</h3>
+        <ul>
+          <li>Добавляет метку <code>(Reply)</code> к ответам на ваши посты.</li>
+          <li>Показывает скролл-карту вдоль штатного скроллбара: <span class="mark reply"></span> зелёные отметки — ответы на ваши посты, <span class="mark own"></span> рыжие — ваши посты. Положение отметок соответствует расположению постов в треде.</li>
+          <li>Обновляет отметки при появлении новых постов и изменении высоты страницы.</li>
+        </ul>
       </section>
 
       <section id="install">
         <h2>Установка</h2>
         <ol>
-          <li>Установите расширение <strong>Tampermonkey</strong> в браузер.</li>
+          <li>Установите <a href="https://www.tampermonkey.net/">Tampermonkey</a> и <a href="https://dollchan.net/extension/">Dollchan</a>, если они ещё не установлены.</li>
           <li>Нажмите кнопку <strong>«Установить userscript»</strong> вверху этой страницы.</li>
           <li>Tampermonkey откроет страницу установки скрипта.</li>
           <li>Подтвердите установку.</li>
@@ -256,8 +265,9 @@
 
         <div class="note">
           После установки рядом с элементами формы постинга появится кнопка <strong>«История ввода»</strong>.
-          Окно истории можно держать открытым рядом с формой и перемещать мышью.
+          Окно можно перемещать и держать открытым рядом с формой. Если ранее использовали отдельный скрипт <code>(Reply)</code>, отключите его: эта функция уже встроена.
         </div>
+        <p><strong>Обновление с Dobrochan Draft History:</strong> если хотите сохранить историю, сначала сделайте резервную копию данных скрипта в Tampermonkey, затем замените исходный код существующего скрипта в его редакторе и сохраните. Не удаляйте старый скрипт до проверки истории: установка под новым именем может создать отдельное хранилище.</p>
       </section>
 
       <section id="how">
@@ -291,7 +301,7 @@
     </main>
 
     <footer>
-      Dobrochan Draft History v0.2.2 · локальный userscript, неофициальный проект.
+      Dobrochan Utils v0.3.0 · локальный userscript, неофициальный проект.
     </footer>
   </div>
 </body>
