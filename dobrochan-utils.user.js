@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dobrochan Utils
 // @namespace    https://rf.dobrochan.net/
-// @version      0.3.7
+// @version      0.3.8
 // @description  Дополнения к Dollchan: история черновиков, метки и подсветка постов, скролл-карта, закрепление превью, удаление собственных постов/файлов, жалобы и панель разделов на Dobrochan.
 // @author       Dobrochan userscript
 // @match        *://rf.dobrochan.net/vichan/*
@@ -2151,11 +2151,11 @@
             }
             .de-pview .ddh-pview-heading {
                 display: grid !important;
-                grid-template-columns: minmax(0, 1fr) 13px !important;
+                grid-template-columns: minmax(0, 1fr) var(--ddh-pview-pin-width, 16px) !important;
                 column-gap: 4px !important;
-                align-items: start !important;
+                align-items: first baseline !important;
                 box-sizing: border-box !important;
-                min-width: 17px !important;
+                min-width: calc(var(--ddh-pview-pin-width, 16px) + 7px) !important;
                 padding-right: 3px !important;
                 white-space: normal !important;
             }
@@ -2176,26 +2176,35 @@
                 display: inline !important;
             }
             .de-pview [${MARKER}] { display: none !important; }
-            .de-pview .ddh-pview-pin {
-                display: inline-flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                align-self: start !important;
+            .de-pview .ddh-pview-pin-slot {
+                display: block !important;
+                align-self: first baseline !important;
                 justify-self: end !important;
-                box-sizing: border-box !important;
-                width: 13px !important; height: 13px !important;
-                min-width: 13px !important; min-height: 13px !important;
-                padding: 2px !important; margin: 0 !important;
-                border: 0 !important; border-radius: 2px !important;
-                background: #858585 !important; color: #fff !important;
-                cursor: pointer !important; float: none !important;
-                box-shadow: none !important; line-height: 1 !important;
+                font: inherit !important;
+                line-height: inherit !important;
+                white-space: nowrap !important;
             }
-            .de-pview .ddh-pview-pin:hover { background: #6d6d6d !important; }
-            .de-pview .ddh-pview-pin[aria-pressed="true"] { background: #b83232 !important; }
-            .de-pview .ddh-pview-pin[aria-pressed="true"]:hover { background: #a32626 !important; }
+            .de-pview .ddh-pview-pin {
+                display: inline-block !important;
+                appearance: none !important;
+                vertical-align: var(--ddh-pview-pin-align, -3px) !important;
+                overflow: hidden !important;
+                box-sizing: border-box !important;
+                width: var(--ddh-pview-pin-width, 16px) !important;
+                height: var(--ddh-pview-pin-height, 16px) !important;
+                min-width: 0 !important; min-height: 0 !important;
+                padding: 0 !important; margin: 0 !important;
+                border: 0 !important; border-radius: 0 !important;
+                background: transparent !important; color: #fff !important;
+                cursor: pointer !important; float: none !important;
+                box-shadow: none !important; font-size: 0 !important; line-height: 0 !important;
+            }
+            .de-pview .ddh-pview-pin-back { fill: var(--ddh-pview-pin-fill, #858585) !important; }
+            .de-pview .ddh-pview-pin:hover .ddh-pview-pin-back { fill: #6d6d6d !important; }
+            .de-pview .ddh-pview-pin[aria-pressed="true"] .ddh-pview-pin-back { fill: #b83232 !important; }
+            .de-pview .ddh-pview-pin[aria-pressed="true"]:hover .ddh-pview-pin-back { fill: #a32626 !important; }
             .de-pview .ddh-pview-pin:focus-visible { outline: 1px solid currentColor !important; outline-offset: 2px !important; }
-            .de-pview .ddh-pview-pin svg { display: block !important; width: 9px !important; height: 9px !important; pointer-events: none !important; }
+            .de-pview .ddh-pview-pin > svg { display: block !important; width: 100% !important; height: 100% !important; pointer-events: none !important; }
         `;
         (document.head || document.documentElement).append(style);
 
@@ -2211,6 +2220,18 @@
             state.button.setAttribute('aria-pressed', String(pinned));
             state.button.title = pinned ? 'Открепить превью' : 'Закрепить превью';
             state.button.setAttribute('aria-label', state.button.title);
+        }
+
+        function matchNativeButton(header, native) {
+            // Read the original SVG's metrics, including Dollchan's larger
+            // buttons setting. The slot keeps vertical-align in inline layout.
+            const css = getComputedStyle(native);
+            header.style.setProperty('--ddh-pview-pin-width', parseFloat(css.width) > 0 ? css.width : '16px');
+            header.style.setProperty('--ddh-pview-pin-height', parseFloat(css.height) > 0 ? css.height : '16px');
+            header.style.setProperty('--ddh-pview-pin-align', css.verticalAlign || '-3px');
+            const fill = css.fill;
+            header.style.setProperty('--ddh-pview-pin-fill', fill &&
+                !['none', 'transparent', 'rgba(0,0,0,0)'].includes(fill.replace(/\s/g, '')) ? fill : '#858585');
         }
 
         function toggleNative(state, pinned) {
@@ -2236,7 +2257,7 @@
             const old = installed.get(preview);
             if (old?.native === native && old.header === header && old.button.isConnected) return;
             old?.observer.disconnect();
-            old?.button.remove();
+            old?.slot.remove();
             if (old && old.native !== native) old.native.removeAttribute(MARKER);
 
             let content = Array.from(header.children).find(el => el.classList.contains('ddh-pview-heading-content'));
@@ -2249,33 +2270,44 @@
                 header.append(content);
             } else {
                 for (const child of Array.from(header.childNodes)) {
-                    if (child !== content && !(child instanceof Element && child.matches(PIN))) content.append(child);
+                    if (child !== content && !(child instanceof Element && child.matches('.ddh-pview-pin-slot'))) content.append(child);
                 }
             }
             header.classList.add('ddh-pview-heading');
             native.setAttribute(MARKER, '');
+            matchNativeButton(header, native);
 
+            const slot = document.createElement('span');
+            slot.className = 'ddh-pview-pin-slot';
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'ddh-pview-pin';
             const svg = document.createElementNS(SVG_NS, 'svg');
-            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('viewBox', '0 0 16 16');
             svg.setAttribute('aria-hidden', 'true');
-            svg.setAttribute('fill', 'none');
-            svg.setAttribute('stroke', 'currentColor');
-            svg.setAttribute('stroke-width', '2.25');
-            svg.setAttribute('stroke-linecap', 'round');
-            svg.setAttribute('stroke-linejoin', 'round');
+            const background = document.createElementNS(SVG_NS, 'use');
+            background.setAttribute('class', 'ddh-pview-pin-back');
+            background.setAttribute('href', '#de-symbol-post-back');
+            svg.append(background);
+            const glyph = document.createElementNS(SVG_NS, 'g');
+            glyph.setAttribute('transform', 'translate(3.5 3.5) scale(0.375)');
+            glyph.setAttribute('fill', 'none');
+            glyph.setAttribute('stroke', 'currentColor');
+            glyph.setAttribute('stroke-width', '2.25');
+            glyph.setAttribute('stroke-linecap', 'round');
+            glyph.setAttribute('stroke-linejoin', 'round');
             for (const d of ['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z']) {
                 const path = document.createElementNS(SVG_NS, 'path');
                 path.setAttribute('d', d);
                 path.setAttribute('transform', 'rotate(40 12 12)');
                 if (d.startsWith('M9 ')) path.setAttribute('fill', 'currentColor');
-                svg.append(path);
+                glyph.append(path);
             }
+            svg.append(glyph);
             button.append(svg);
-            header.append(button);
-            const state = { preview, header, native, button, observer: null };
+            slot.append(button);
+            header.append(slot);
+            const state = { preview, header, native, button, slot, observer: null };
             state.observer = new MutationObserver(() => sync(state));
             state.observer.observe(native, { attributes: true, attributeFilter: ['class'] });
             installed.set(preview, state);
