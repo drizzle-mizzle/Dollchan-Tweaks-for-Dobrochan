@@ -3,306 +3,133 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Dobrochan Utils — дополнения к Dollchan: история черновиков, метки ответов и интерактивная скролл-карта собственных постов и ответов.">
-  <title>Dobrochan Utils</title>
+  <meta name="description" content="Dollchan Tweaks for Dobrochan — небольшие дополнения к Dollchan: история ввода, навигация, закрепление превью и действия с постами.">
+  <title>Dollchan Tweaks for Dobrochan</title>
   <style>
     :root {
-      --bg: #ffffff;
-      --fg: #1f2328;
-      --muted: #59636e;
-      --border: #d0d7de;
-      --soft: #f6f8fa;
-      --link: #0969da;
-      --accent: #1f883d;
-      --accent-hover: #1a7f37;
-      --code-bg: rgba(175,184,193,.2);
-      --shadow: 0 1px 0 rgba(27,31,36,.04);
+      color-scheme: light;
+      --bg: #fff; --fg: #1f2328; --muted: #59636e;
+      --border: #d0d7de; --soft: #f6f8fa; --link: #0969da;
+      --button: #1f883d; --button-hover: #1a7f37; --code: #eff1f3;
     }
-
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #0d1117;
-        --fg: #e6edf3;
-        --muted: #9198a1;
-        --border: #30363d;
-        --soft: #161b22;
-        --link: #4493f8;
-        --accent: #238636;
-        --accent-hover: #2ea043;
-        --code-bg: rgba(110,118,129,.4);
-        --shadow: none;
+        color-scheme: dark;
+        --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1;
+        --border: #30363d; --soft: #161b22; --link: #4493f8;
+        --button: #238636; --button-hover: #2ea043; --code: #21262d;
       }
     }
-
     * { box-sizing: border-box; }
-
-    html { scroll-behavior: smooth; }
-
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--fg);
-      font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-    }
-
-    a { color: var(--link); }
-
-    .page {
-      width: min(900px, calc(100% - 32px));
-      margin: 0 auto;
-      padding: 42px 0 64px;
-    }
-
-    .header {
-      padding-bottom: 24px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 28px;
-    }
-
-    .eyebrow {
-      margin: 0 0 8px;
-      color: var(--muted);
-      font-size: 13px;
-      font-weight: 600;
-      letter-spacing: .04em;
-      text-transform: uppercase;
-    }
-
-    h1 {
-      margin: 0;
-      font-size: clamp(30px, 5vw, 42px);
-      line-height: 1.15;
-      letter-spacing: -.02em;
-    }
-
-    .lead {
-      max-width: 760px;
-      margin: 14px 0 0;
-      color: var(--muted);
-      font-size: 18px;
-    }
-
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 22px;
-    }
-
-    .button {
-      display: inline-flex;
-      align-items: center;
-      min-height: 38px;
-      padding: 7px 14px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--soft);
-      color: var(--fg);
-      text-decoration: none;
-      font-weight: 600;
-      box-shadow: var(--shadow);
-    }
-
-    .button:hover { filter: brightness(.98); }
-
-    .button.primary {
-      border-color: rgba(27,31,36,.15);
-      background: var(--accent);
-      color: #fff;
-    }
-
-    .button.primary:hover { background: var(--accent-hover); }
-
-    .meta {
-      margin-top: 14px;
-      color: var(--muted);
-      font-size: 13px;
-    }
-
-    main section {
-      padding: 4px 0 24px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 24px;
-    }
-
-    main section:last-child {
-      border-bottom: 0;
-      margin-bottom: 0;
-    }
-
-    h2 {
-      margin: 0 0 12px;
-      font-size: 24px;
-      line-height: 1.3;
-    }
-
-    h3 {
-      margin: 22px 0 8px;
-      font-size: 18px;
-    }
-
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .page { width: min(840px, calc(100% - 40px)); margin: 0 auto; padding: 40px 0 56px; }
+    header { border-bottom: 1px solid var(--border); padding-bottom: 18px; }
+    h1 { font-size: clamp(26px, 5vw, 36px); line-height: 1.2; letter-spacing: -.025em; margin: 0 0 10px; }
+    .version { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
+    .lead { color: var(--muted); margin: 0; }
+    .lead p { margin: 0; }
+    h2 { font-size: 24px; line-height: 1.3; border-bottom: 1px solid var(--border); padding-bottom: 7px; margin: 28px 0 14px; }
+    h3 { font-size: 19px; line-height: 1.4; margin: 26px 0 10px; }
     p { margin: 0 0 12px; }
-
-    ul, ol {
-      margin: 8px 0 14px;
-      padding-left: 26px;
-    }
-
-    li + li { margin-top: 5px; }
-
-    code {
-      padding: .15em .35em;
-      border-radius: 5px;
-      background: var(--code-bg);
-      font: .9em ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-    }
-
-    .note {
-      margin: 16px 0;
-      padding: 12px 14px;
-      border: 1px solid var(--border);
-      border-left: 4px solid var(--link);
-      border-radius: 6px;
-      background: var(--soft);
-    }
-
-
-    .screenshot {
-      margin: 18px 0 4px;
-    }
-
-    .screenshot img {
-      display: block;
-      width: 100%;
-      height: auto;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--soft);
-    }
-
-    .screenshot figcaption {
-      margin-top: 8px;
-      color: var(--muted);
-      font-size: 13px;
-    }
-
-    .mark {
-      display: inline-block;
-      width: 15px;
-      height: 2px;
-      vertical-align: middle;
-    }
-    .mark.reply { background: #3D9654; }
-    .mark.own { background: #C97933; }
-
-    footer {
-      margin-top: 32px;
-      padding-top: 20px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 13px;
-    }
-
-    @media (max-width: 680px) {
-      .page { width: min(100% - 24px, 900px); padding-top: 26px; }
-      .actions { align-items: stretch; }
-      .button { justify-content: center; width: 100%; }
-    }
+    ul, ol { padding-left: 25px; margin: 0 0 14px; }
+    li + li { margin-top: 4px; }
+    li > p { margin-bottom: 4px; }
+    a { color: var(--link); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+    code { background: var(--code); padding: .15em .35em; border-radius: 4px; font: .9em ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+    .install { display: inline-block; margin: 0 0 14px; padding: 7px 15px; border-radius: 6px; background: var(--button); color: #fff; font-weight: 600; }
+    .install:hover { background: var(--button-hover); text-decoration: none; }
+    nav ul { margin-bottom: 22px; }
+    section[id], h3[id] { scroll-margin-top: 16px; }
+    main img { display: block; width: 100%; height: auto; margin: 16px 0; border: 1px solid var(--border); border-radius: 5px; }
+    footer { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 30px; color: var(--muted); font-size: 13px; }
+    footer p { margin: 0 0 8px; }
+    @media(max-width: 600px) { .page { width: calc(100% - 28px); padding-top: 24px; } h2 { font-size: 21px; } }
   </style>
 </head>
 <body>
   <div class="page">
-    <header class="header">
-      <p class="eyebrow">Userscript для Tampermonkey · v0.3.1</p>
-      <h1>Dobrochan Utils</h1>
-      <p class="lead">Набор дополнений к Dollchan для Dobrochan.</p>
-
-      <div class="actions">
-        <a class="button primary" href="./dobrochan-utils.user.js">Установить userscript</a>
-        <a class="button" href="#install">Инструкция</a>
-        <a class="button" href="#how">Как работает</a>
-      </div>
-
-      <div class="meta">
-        Требуются Tampermonkey и Dollchan. Для сайта <code>rf.dobrochan.net</code>.
-      </div>
+    <header>
+      <p class="version">Userscript для Tampermonkey · v0.3.4</p>
+      <h1>Dollchan Tweaks for Dobrochan</h1>
+      <div class="lead"><p>Набор небольших дополнений к <a href="https://dollchan.net/extension/">Dollchan</a> для <a href="https://rf.dobrochan.net/vichan/b/">Dobrochan</a>.</p></div>
     </header>
-
     <main>
-      <section>
-        <h2>Что умеет скрипт</h2>
-        <h3>История ввода</h3>
-        <ul>
-          <li>Автоматически сохраняет текст формы постинга при редактировании, скрытии или закрытии страницы.</li>
-          <li>Ведёт независимые черновики для каждой вкладки, даже если открыт один и тот же тред.</li>
-          <li>Пытается восстановить текст после перезагрузки страницы или перезапуска браузера.</li>
-          <li>Различает статусы «Активный», «Отправлен» и «Брошен».</li>
-          <li>Показывает историю всех тредов в плавающем окне, которое не мешает продолжать писать.</li>
-          <li>Позволяет копировать текст, возвращать его в форму и обращаться к предыдущим версиям.</li>
-        </ul>
-        <figure class="screenshot">
-          <img src="./screenshot.png" alt="Окно истории ввода рядом с формой постинга Dobrochan">
-          <figcaption>История ввода в плавающем окне.</figcaption>
-        </figure>
-        <h3>Навигация по треду</h3>
-        <ul>
-          <li>Добавляет метку <code>(Reply)</code> к ответам на ваши посты.</li>
-          <li>Показывает скролл-карту вдоль штатного скроллбара: <span class="mark reply"></span> зелёные отметки — ответы на ваши посты, <span class="mark own"></span> рыжие — ваши посты. Положение отметок соответствует расположению постов в треде.</li>
-          <li>Увеличивает отметки при наведении и плавно прокручивает страницу к соответствующему посту по клику на отметку.</li>
-          <li>Обновляет отметки при появлении новых постов и изменении высоты страницы.</li>
-        </ul>
-      </section>
-
-      <section id="install">
+      <section id="установка">
         <h2>Установка</h2>
+        <a class="install" href="./dobrochan-utils.user.js">Установить userscript</a>
         <ol>
-          <li>Установите <a href="https://www.tampermonkey.net/">Tampermonkey</a> и <a href="https://dollchan.net/extension/">Dollchan</a>, если они ещё не установлены.</li>
-          <li>Нажмите кнопку <strong>«Установить userscript»</strong> вверху этой страницы.</li>
-          <li>Tampermonkey откроет страницу установки скрипта.</li>
-          <li>Подтвердите установку.</li>
-          <li>Откройте или перезагрузите страницу Dobrochan.</li>
-        </ol>
-
-        <div class="note">
-          После установки рядом с элементами формы постинга появится кнопка <strong>«История ввода»</strong>.
-          Окно можно перемещать и держать открытым рядом с формой. Если ранее использовали отдельный скрипт <code>(Reply)</code>, отключите его: эта функция уже встроена.
-        </div>
-        <p><strong>Обновление с Dobrochan Draft History:</strong> если хотите сохранить историю, сначала сделайте резервную копию данных скрипта в Tampermonkey, затем замените исходный код существующего скрипта в его редакторе и сохраните. Не удаляйте старый скрипт до проверки истории: установка под новым именем может создать отдельное хранилище.</p>
+<li>Установите <a href="https://www.tampermonkey.net/">Tampermonkey</a> и <a href="https://dollchan.net/extension/">Dollchan</a>.</li>
+<li>Нажмите «Установить userscript».</li>
+<li>Подтвердите установку в Tampermonkey и перезагрузите страницу Dobrochan.</li>
+</ol>
+<p>Если установлен отдельный скрипт <code>(Reply)</code>, отключите его.</p>
+<p>При переходе с Dobrochan Draft History сделайте резервную копию данных и обновите код существующего скрипта через редактор Tampermonkey, чтобы не потерять историю. В Tampermonkey версия 0.3.4 пока отображается под именем Dobrochan Utils.</p>
       </section>
-
-      <section id="how">
-        <h2>Как работает</h2>
-        <p>
-          Скрипт сохраняет черновики в локальном хранилище Tampermonkey. Вместе с текстом записываются номер доски и треда,
-          технический идентификатор буфера и время изменения. История никуда отдельно не отправляется.
-        </p>
-        <p>
-          У каждой вкладки и каждого активного буфера есть собственный идентификатор. Если браузер был закрыт
-          с незавершённым сообщением, при следующем запуске скрипт ищет подходящий активный буфер того же треда
-          и, если его удаётся однозначно сопоставить с формой, подставляет текст обратно.
-        </p>
-        <p>
-          Если сопоставление не удалось, запись не удаляется, а получает статус <strong>«Брошен»</strong> и остаётся
-          доступной через историю. После успешной отправки собственный пост определяется по поведению Dollchan и
-          помечается как <strong>«Отправлен»</strong>. Завершённые записи автоматически очищаются примерно через 180 дней,
-          активные автоматически не удаляются.
-        </p>
-      </section>
-
-      <section>
-        <h2>Совместимость и ограничения</h2>
-        <ul>
-          <li>Скрипт ориентирован на текущую форму Vichan на <code>rf.dobrochan.net</code>.</li>
-          <li>Поддерживается перемещение, скрытие и плавающий режим формы Dollchan.</li>
-          <li>Определение успешной отправки опирается на поведение Dollchan и класс собственных постов <code>.de-mypost</code>.</li>
-          <li>Если структура сайта или Dollchan существенно изменится, userscript может потребовать обновления.</li>
-        </ul>
+      <section aria-labelledby="возможности">
+        <h2 id="возможности">Возможности</h2>
+        <nav aria-label="Оглавление возможностей">
+          <ul>
+<li><a href="#%D0%B8%D1%81%D1%82%D0%BE%D1%80%D0%B8%D1%8F-%D0%B2%D0%B2%D0%BE%D0%B4%D0%B0">История ввода</a></li>
+<li><a href="#%D1%81%D0%BA%D1%80%D0%BE%D0%BB%D0%BB-%D0%BA%D0%B0%D1%80%D1%82%D0%B0">Скролл-карта</a></li>
+<li><a href="#%D0%B7%D0%B0%D0%BA%D1%80%D0%B5%D0%BF%D0%BB%D0%B5%D0%BD%D0%B8%D0%B5-%D0%BF%D1%80%D0%B5%D0%B2%D1%8C%D1%8E">Закрепление превью</a></li>
+<li><a href="#%D0%B4%D0%B5%D0%B9%D1%81%D1%82%D0%B2%D0%B8%D1%8F-%D1%81-%D0%BF%D0%BE%D1%81%D1%82%D0%B0%D0%BC%D0%B8">Действия с постами</a></li>
+<li><a href="#%D0%BF%D0%B0%D0%BD%D0%B5%D0%BB%D1%8C-%D1%80%D0%B0%D0%B7%D0%B4%D0%B5%D0%BB%D0%BE%D0%B2">Панель разделов</a></li>
+<li><a href="#%D0%BF%D0%BE%D0%B4%D1%81%D0%B2%D0%B5%D1%82%D0%BA%D0%B0-%D0%BF%D0%BE%D1%81%D1%82%D0%BE%D0%B2">Подсветка постов</a></li>
+<li><a href="#%D0%BC%D0%B5%D1%82%D0%BA%D0%B8-%D0%BE%D1%82%D0%B2%D0%B5%D1%82%D0%BE%D0%B2">Метки ответов</a></li>
+<li><a href="#%D0%BC%D0%B5%D0%BB%D0%BA%D0%B8%D0%B5-%D0%B8%D1%81%D0%BF%D1%80%D0%B0%D0%B2%D0%BB%D0%B5%D0%BD%D0%B8%D1%8F">Мелкие исправления</a></li>
+</ul>
+        </nav>
+        <section aria-labelledby="история-ввода">
+          <h3 id="история-ввода">История ввода</h3>
+          <p>Автосохранение текста формы и восстановление черновиков после перезагрузки страницы или перезапуска браузера. Каждая вкладка ведёт собственный буфер, даже если открыт один и тот же тред.</p>
+<p>Кнопка <strong>«История ввода»</strong> открывает подвижное окно с черновиками из всех тредов. Записи можно копировать, возвращать в форму и удалять. Хранятся до 20 предыдущих версий текста.</p>
+<p>Статусы: «Активный», «Отправлен» и «Брошен» (если черновик не удалось восстановить).</p>
+<p><img src="./screenshot.png" alt="История ввода рядом с формой постинга" /></p>
+<p>Данные хранятся локально в Tampermonkey. Сохранение — через 2 секунды после ввода; при скрытии или закрытии страницы скрипт пытается сохранить текст сразу. Лимит истории — 500 записей или 180 дней; активные черновики не удаляются автоматически. Прикреплённые файлы не сохраняются.</p>
+        </section>
+        <section aria-labelledby="скролл-карта">
+          <h3 id="скролл-карта">Скролл-карта</h3>
+          <p>Полоса шириной 15 px рядом с нативным скроллбаром. Зелёные отметки — ответы на ваши посты, рыжие — собственные посты.</p>
+<p>Клик по отметке мгновенно перемещает к посту, по пустому месту — к соответствующей позиции страницы. При наведении отметка слегка увеличивается, не меняя область клика. Карта обновляется при изменении треда и высоты страницы.</p>
+        </section>
+        <section aria-labelledby="закрепление-превью">
+          <h3 id="закрепление-превью">Закрепление превью</h3>
+          <p>Булавка в углу превью удерживает его и все родительские окна открытыми после ухода курсора. Можно закрепить несколько превью одной цепочки.</p>
+<p>При возвращении к более раннему окну последующие закрепления снимаются. Повторный клик по булавке снимает закрепление. Используется штатный механизм Dollchan; закрепления действуют до перезагрузки страницы.</p>
+<p>Иконка: <a href="https://lucide.dev/icons/pin">Lucide Pin</a>, <a href="https://lucide.dev/license">ISC</a>.</p>
+        </section>
+        <section aria-labelledby="действия-с-постами">
+          <h3 id="действия-с-постами">Действия с постами</h3>
+          <p>В меню стрелки ответа добавлены команды:</p>
+<ul>
+<li><strong>Удалить пост</strong> и <strong>Удалить прикреплённые файлы</strong> — для собственных постов, с паролем удаления.</li>
+<li><strong>Пожаловаться</strong> — для любого поста, с причиной до 30 символов.</li>
+</ul>
+<p>Действия требуют подтверждения, затрагивают только выбранный пост и используют штатную форму сайта. Возможна перезагрузка страницы. Пароль и причина жалобы отдельно не сохраняются.</p>
+        </section>
+        <section aria-labelledby="панель-разделов">
+          <h3 id="панель-разделов">Панель разделов</h3>
+          <p>Вместо «Шайтан-кнопки» — переключатель «разделы», открывающий и закрывающий боковую панель со штатным списком разделов. На широком экране панель сдвигает страницу и запоминает состояние в пределах вкладки; на узком — открывается поверх неё. Логотип больше не увеличивается по клику.</p>
+<p>Если список не загрузился, можно повторить попытку или вернуться к штатной навигации.</p>
+        </section>
+        <section aria-labelledby="подсветка-постов">
+          <h3 id="подсветка-постов">Подсветка постов</h3>
+          <p>Собственные посты выделяются светло-рыжим фоном, ответы на них — светло-зелёным фоном и зелёной рамкой. Остальная тема сайта не меняется.</p>
+        </section>
+        <section aria-labelledby="метки-ответов">
+          <h3 id="метки-ответов">Метки ответов</h3>
+          <p>В шапке каждого ответа на ваш пост добавляется метка <code>(Reply)</code>.</p>
+        </section>
+        <section aria-labelledby="мелкие-исправления">
+          <h3 id="мелкие-исправления">Мелкие исправления</h3>
+          <p>Верхняя ссылка «Настройки» и нижняя панель Dollchan сдвигаются так, чтобы не перекрывать скролл-карту.</p>
+        </section>
       </section>
     </main>
-
     <footer>
-      Dobrochan Utils v0.3.1 · локальный userscript, неофициальный проект.
+      <p>Неофициальное дополнение для <code>rf.dobrochan.net</code>. При изменении сайта или Dollchan некоторые функции могут потребовать обновления. Автосохранение не гарантирует сохранность текста при аварийном завершении браузера до записи.</p>
     </footer>
   </div>
 </body>

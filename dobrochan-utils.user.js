@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Dobrochan Utils
 // @namespace    https://rf.dobrochan.net/
-// @version      0.3.1
-// @description  Дополнения к Dollchan: история черновиков, метки ответов и интерактивная скролл-карта собственных постов и ответов на Dobrochan.
+// @version      0.3.4
+// @description  Дополнения к Dollchan: история черновиков, метки и подсветка постов, скролл-карта, боковая панель разделов, закрепление превью, удаление собственных постов/файлов и жалобы на Dobrochan.
 // @author       Dobrochan userscript
 // @match        *://rf.dobrochan.net/vichan/*
 // @match        https://rf.dobrochan.net/*
@@ -1517,45 +1517,62 @@
         const REPLY_COLOR = '#3D9654';
         const MY_POST_COLOR = '#C97933';
         const OVERLAY_SCROLLBAR_OFFSET = 12;
+        const PANEL_GAP = 5;
         const REFRESH_DELAY = 100;
         const REPLY_INTRO_SELECTOR = '.de-mypost-reply .intro:not([data-reply-added])';
         const POST_SELECTOR = '.thread .post.de-mypost, .thread .post.de-mypost-reply';
         const root = document.documentElement;
         if (document.getElementById(MAP_ID)) return;
 
-        // A non-interactive rail with individually interactive marks: empty space
-        // passes pointer events through to the page and never triggers scrolling.
+        // Resting marks are 2 CSS pixels tall. The visual enlargement is
+        // pointer-transparent; hit-testing always uses the original geometry.
         const style = document.createElement('style');
         style.id = `${MAP_ID}-style`;
         style.textContent = `
+            html.ddh-scroll-map-visible #de-panel {
+                right: var(--ddh-map-clearance) !important;
+                max-width: calc(100% - var(--ddh-map-clearance));
+            }
+            html.ddh-scroll-map-visible .boardlist > a[title="Настройки"] {
+                margin-right: var(--ddh-settings-clearance, var(--ddh-map-clearance)) !important;
+            }
             #${MAP_ID} > .ddh-scroll-map-mark {
-                all: unset;
                 position: absolute;
-                left: 0;
-                width: 100%;
+                inset-inline: 0;
                 height: ${MARK_HEIGHT}px;
                 box-sizing: border-box;
                 transform: translateY(-50%);
-                display: block;
-                cursor: pointer;
-                pointer-events: auto;
-                background: ${REPLY_COLOR};
+                pointer-events: none;
                 z-index: 1;
-                border-radius: 0;
-                transition: height 120ms ease-out, border-radius 120ms ease-out;
+                --ddh-mark-color: ${REPLY_COLOR};
             }
             #${MAP_ID} > .ddh-scroll-map-mark[data-kind="own"] {
-                background: ${MY_POST_COLOR};
+                --ddh-mark-color: ${MY_POST_COLOR};
                 z-index: 2;
             }
-            #${MAP_ID} > .ddh-scroll-map-mark:hover,
-            #${MAP_ID} > .ddh-scroll-map-mark:focus-visible {
-                height: 8px;
-                border-radius: 4px;
+            #${MAP_ID} > .ddh-scroll-map-mark::before {
+                content: "";
+                position: absolute;
+                left: 0;
+                right: 0;
+                top: 50%;
+                height: ${MARK_HEIGHT}px;
+                transform: translateY(-50%);
+                background: var(--ddh-mark-color);
+                border-radius: 0;
+                pointer-events: none;
+                transition: left 40ms linear, height 40ms linear, border-radius 40ms linear;
+            }
+            #${MAP_ID} > .ddh-scroll-map-mark[data-hovered] {
                 z-index: 3;
             }
+            #${MAP_ID} > .ddh-scroll-map-mark[data-hovered]::before {
+                left: -4px;
+                height: 4px;
+                border-radius: 1px;
+            }
             @media (prefers-reduced-motion: reduce) {
-                #${MAP_ID} > .ddh-scroll-map-mark { transition: none; }
+                #${MAP_ID} > .ddh-scroll-map-mark::before { transition: none; }
             }
         `;
         document.head.appendChild(style);
@@ -1575,9 +1592,10 @@
             border: '0',
             backgroundColor: MAP_BACKGROUND,
             boxSizing: 'border-box',
-            overflow: 'hidden',
-            pointerEvents: 'none',
+            overflow: 'visible',
+            pointerEvents: 'auto',
             userSelect: 'none',
+            cursor: 'pointer',
             zIndex: '9998',
             display: 'none'
         });
@@ -1585,39 +1603,76 @@
         const markers = new Map();
         let refreshTimer = null;
         let refreshFrame = null;
+        let hovered = null;
+        let pointerY = null;
 
         function getMarker(post) {
             let marker = markers.get(post);
             if (marker) return marker;
-            marker = document.createElement('button');
-            marker.type = 'button';
+            marker = document.createElement('div');
             marker.className = 'ddh-scroll-map-mark';
-            // Avoid adding potentially hundreds of tab stops to the page.
-            marker.tabIndex = -1;
-            marker.addEventListener('mousedown', event => {
-                // Clicking a mark should not take focus away from the posting form.
-                if (event.button === 0) event.preventDefault();
-                event.stopPropagation();
-            });
-            marker.addEventListener('click', event => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!post.isConnected || !post.getClientRects().length ||
-                    post.closest('.de-pview, .de-post-hiddencontent')) {
-                    scheduleRefresh();
-                    return;
-                }
-                const scrolling = document.scrollingElement || root;
-                const top = Math.max(0, post.getBoundingClientRect().top + scrolling.scrollTop - 12);
-                window.scrollTo({
-                    top,
-                    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-                });
-            });
             markers.set(post, marker);
             rail.appendChild(marker);
             return marker;
         }
+
+        function hitTest(y) {
+            let best = null;
+            let distance = Infinity;
+            for (const [post, marker] of markers) {
+                if (!post.isConnected || !marker.isConnected) continue;
+                const d = Math.abs(y - Number.parseFloat(marker.style.top));
+                // The visual pseudo-element never participates in hit-testing.
+                // Resolve nearby/overlapping marks by their nearest resting centre.
+                if (d > MARK_HEIGHT / 2) continue;
+                if (d < distance || (d === distance && marker.dataset.kind === 'own' && best?.marker.dataset.kind !== 'own')) {
+                    best = { post, marker };
+                    distance = d;
+                }
+            }
+            return best;
+        }
+
+        function setHovered(marker) {
+            if (marker === hovered) return;
+            hovered?.removeAttribute('data-hovered');
+            hovered = marker;
+            hovered?.setAttribute('data-hovered', '');
+        }
+
+        rail.addEventListener('pointermove', event => {
+            pointerY = event.clientY - rail.getBoundingClientRect().top;
+            setHovered(hitTest(pointerY)?.marker || null);
+        });
+        rail.addEventListener('pointerleave', () => {
+            pointerY = null;
+            setHovered(null);
+        });
+        rail.addEventListener('mousedown', event => {
+            if (event.button === 0) {
+                event.preventDefault(); // Keep focus in the posting textarea.
+                event.stopPropagation();
+            }
+        });
+        rail.addEventListener('click', event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = rail.getBoundingClientRect();
+            const y = event.clientY - rect.top;
+            const hit = hitTest(y);
+            const scrolling = document.scrollingElement || root;
+            let top;
+            if (hit && hit.post.isConnected && hit.post.getClientRects().length &&
+                !hit.post.closest('.de-pview, .de-post-hiddencontent')) {
+                top = hit.post.getBoundingClientRect().top + scrolling.scrollTop - 12;
+            } else {
+                // Empty rail: map the clicked fraction to the full scroll range.
+                const fraction = Math.max(0, Math.min(1, y / Math.max(1, rect.height - 1)));
+                top = fraction * Math.max(0, scrolling.scrollHeight - scrolling.clientHeight);
+            }
+            window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+        });
 
         function annotateReplies() {
             for (const intro of document.querySelectorAll(REPLY_INTRO_SELECTOR)) {
@@ -1639,15 +1694,38 @@
             const fullHeight = scrolling.scrollHeight;
             if (height <= 0 || fullHeight <= height || !document.querySelector('.thread')) {
                 rail.style.display = 'none';
+                root.classList.remove('ddh-scroll-map-visible');
+                pointerY = null;
+                setHovered(null);
                 return;
             }
 
             // Fixed elements already sit left of a classic scrollbar. Overlay scrollbars
             // reserve no layout space, so leave a small configurable clearance for them.
             const gutter = window.innerWidth - root.clientWidth;
-            rail.style.right = `${gutter > 0 ? 0 : OVERLAY_SCROLLBAR_OFFSET}px`;
+            const offset = gutter > 0 ? 0 : OVERLAY_SCROLLBAR_OFFSET;
+            rail.style.right = `${offset}px`;
+            const clearance = `${offset + MAP_WIDTH + PANEL_GAP}px`;
+            if (root.style.getPropertyValue('--ddh-map-clearance') !== clearance) {
+                root.style.setProperty('--ddh-map-clearance', clearance);
+            }
+            if (!root.classList.contains('ddh-scroll-map-visible')) root.classList.add('ddh-scroll-map-visible');
             rail.style.height = `${height}px`;
             rail.style.display = 'block';
+
+            // The site floats its settings link at the right edge of .boardlist.
+            // Measure actual geometry, including the boardlist's own margins/width,
+            // instead of assuming its right edge equals the viewport's right edge.
+            const settingsRightLimit = rail.getBoundingClientRect().left - PANEL_GAP;
+            for (const link of document.querySelectorAll('.boardlist > a[title="Настройки"]')) {
+                if (!link.getClientRects().length) continue;
+                const right = link.getBoundingClientRect().right;
+                const currentMargin = Number.parseFloat(getComputedStyle(link).marginRight) || 0;
+                const wanted = Math.max(0, Math.ceil(currentMargin + right - settingsRightLimit));
+                if (Math.abs(wanted - currentMargin) > 0.5) {
+                    link.style.setProperty('--ddh-settings-clearance', `${wanted}px`);
+                }
+            }
 
             // Snap the resting marks to device pixels for crisp 2 CSS-px lines.
             const dpr = window.devicePixelRatio || 1;
@@ -1680,6 +1758,7 @@
                 marker.remove();
                 markers.delete(post);
             }
+            setHovered(pointerY === null ? null : hitTest(pointerY)?.marker || null);
         }
 
         function refresh() {
@@ -1698,7 +1777,7 @@
 
         // Ignore the history UI, updater counters, timestamps and our own DOM writes.
         // Observe structural updates and class changes, not every text/timer mutation.
-        const ignoredSelector = '#ddh-scroll-map, #ddh-history-window, #ddh-history-button, #de-panel, #de-wrapper-popup, #de-updater-count, time';
+        const ignoredSelector = '#ddh-scroll-map, #ddh-history-window, #ddh-history-button, #de-panel, #de-wrapper-popup, #de-updater-count, #ddh-board-sidebar, #ddh-board-sidebar-backdrop, time';
         const observer = new MutationObserver(mutations => {
             for (const mutation of mutations) {
                 const target = mutation.target;
@@ -1751,6 +1830,802 @@
         refresh();
     }
 
+    // Only the two post-specific rules from the user's CSS. Leave the site theme,
+    // links, ordinary posts, form controls and textarea untouched.
+    function installPostColors() {
+        if (document.getElementById('ddh-post-colors')) return;
+        const style = document.createElement('style');
+        style.id = 'ddh-post-colors';
+        style.textContent = `
+            .thread .post.de-mypost {
+                background: #ffe9cf !important;
+            }
+            .thread .post.de-mypost-reply {
+                border-color: forestgreen !important;
+                background: #f1ffc4 !important;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    // Extend Dollchan's own post-reply menu without replacing its handlers.
+    // The site validates deletion passwords and handles individual reports.
+    function installPostActions() {
+        if (document.getElementById('ddh-post-delete-style')) return;
+        const style = document.createElement('style');
+        style.id = 'ddh-post-delete-style';
+        style.textContent = `
+            .ddh-delete-action { cursor: pointer; }
+            .ddh-delete-action:focus-visible { outline: 1px solid currentColor; }
+            #ddh-delete-dialog {
+                box-sizing: border-box;
+                width: min(390px, calc(100vw - 32px));
+                padding: 0;
+                margin: auto;
+                border: 1px solid #808080;
+                border-radius: 8px;
+                font: 14px/1.4 Arial, sans-serif;
+                color: var(--ddh-dialog-fg, #222);
+                background: var(--ddh-dialog-bg, #fff);
+                text-align: left;
+            }
+            #ddh-delete-dialog::backdrop { background: rgba(0,0,0,.24); }
+            #ddh-delete-dialog .ddh-delete-body { padding: 12px; }
+            #ddh-delete-dialog h3 { margin: 0 0 9px; font-size: 15px; color: inherit; }
+            #ddh-delete-dialog p { margin: 0 0 10px; }
+            #ddh-delete-dialog input { box-sizing: border-box; width: 100%; margin: 4px 0 10px; }
+            #ddh-delete-dialog .ddh-delete-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+            #ddh-delete-dialog .ddh-delete-error { color: #b3261e; }
+        `;
+        document.head.appendChild(style);
+
+        const postSelector = '.thread .post';
+        const replyMenuLabels = new Set([
+            'Ответить на пост', 'Reply to post', 'Відповісти на пост', 'Відповісти на допис'
+        ]);
+        let trigger = null;
+        const augmentedMenus = new WeakSet();
+
+        function isPost(post) {
+            return post instanceof Element && post.isConnected && post.matches(postSelector) &&
+                !post.closest('.de-pview, .de-post-hiddencontent') && /^(reply|op)_\d+$/.test(post.id);
+        }
+
+        function isOwnPost(post) {
+            return isPost(post) && post.classList.contains('de-mypost');
+        }
+
+        function rememberTrigger(event) {
+            const target = event.target instanceof Element ? event.target.closest('.de-btn-reply') : null;
+            if (!target) return;
+            const post = target.closest('.post');
+            trigger = isPost(post) ? { button: target, post } : null;
+        }
+        document.addEventListener('mouseover', rememberTrigger, true);
+        document.addEventListener('pointerdown', rememberTrigger, true);
+        document.addEventListener('focusin', rememberTrigger, true);
+
+        function getActionContext(post, action) {
+            const report = action === 'report';
+            if (!isPost(post) || (!report && !isOwnPost(post))) return null;
+            const id = post.id.match(/\d+$/)[0];
+            const checkbox = post.querySelector(`.intro input.delete[type="checkbox"][name="delete_${id}"]`);
+            const footer = document.getElementById(report ? 'report-fields' : 'delete-fields');
+            const field = report
+                ? footer?.querySelector('input[name="reason"], textarea[name="reason"]')
+                : footer?.querySelector('input[type="password"][name="password"]');
+            const fileOnly = report ? null : footer?.querySelector('input[type="checkbox"][name="file"]');
+            const actionName = report ? 'report' : 'delete';
+            const submit = footer?.querySelector(`input[type="submit"][name="${actionName}"], button[type="submit"][name="${actionName}"]`);
+            const native = submit?.form;
+            if (!checkbox?.form || checkbox.disabled || !native || !field || field.disabled ||
+                field.form !== native || (!report && (!fileOnly || fileOnly.form !== native)) || submit.disabled) return null;
+            const url = new URL(native.getAttribute('action') || location.href, location.href);
+            const targetUrl = new URL(checkbox.form.getAttribute('action') || location.href, location.href);
+            if (url.origin !== location.origin || url.pathname !== '/vichan/post.php' ||
+                targetUrl.origin !== url.origin || targetUrl.pathname !== url.pathname ||
+                native.method.toLowerCase() !== 'post') return null;
+            const hidden = [...native.elements].filter(el => el.form === native && el.type === 'hidden' && el.name && !el.disabled);
+            const targetBoard = [...checkbox.form.elements].find(el => el.type === 'hidden' && el.name === 'board' && !el.disabled)?.value;
+            const footerBoard = hidden.find(el => el.name === 'board')?.value;
+            const threadBoard = post.closest('.thread')?.dataset.board;
+            const board = targetBoard || footerBoard || threadBoard;
+            if (!board || !/^[a-zA-Z0-9_-]+$/.test(board) ||
+                [targetBoard, footerBoard, threadBoard].some(b => b && b !== board)) return null;
+            return { id, board, checkbox, field, fileOnly, submit, native, url, hidden };
+        }
+
+        function submitPostAction(post, action, value) {
+            const report = action === 'report';
+            const ctx = getActionContext(post, action);
+            if (!ctx || (!report && !value) || (report && !value.trim())) {
+                throw new Error('Штатная форма недоступна или обязательное поле не заполнено.');
+            }
+            if (ctx.field.maxLength > 0 && value.length > ctx.field.maxLength) {
+                throw new Error(`Допустимо не более ${ctx.field.maxLength} символов.`);
+            }
+            if (pendingSubmission) throw new Error('Дождитесь завершения текущей отправки поста.');
+            // Flush the text before navigation. Never include a posting draft, attachments,
+            // or other checked posts in the request, and do not persist passwords/reasons.
+            flushTextNow({ reason: 'pagehide' });
+            const isolated = document.createElement('form');
+            isolated.method = 'post';
+            isolated.action = ctx.url.href;
+            isolated.target = '_self';
+            isolated.hidden = true;
+            isolated.acceptCharset = ctx.native.acceptCharset || 'UTF-8';
+            const add = (name, value) => {
+                const field = document.createElement('input');
+                field.type = 'hidden';
+                field.name = name;
+                field.value = value;
+                isolated.appendChild(field);
+            };
+            // Include native hidden tokens belonging to this form, except action flags.
+            const reserved = /^(?:board|password|file|delete|delete_.*|report|reason|json_response|post|body|thread)$/;
+            for (const field of ctx.hidden) {
+                if (!reserved.test(field.name) && !field.closest('#de-pform')) add(field.name, field.value);
+            }
+            add('board', ctx.board);
+            add(ctx.checkbox.name, ctx.checkbox.value);
+            if (action === 'files') add(ctx.fileOnly.name, ctx.fileOnly.value);
+            add(ctx.field.name, value);
+            add(ctx.submit.name, ctx.submit.value || (report ? 'Пожаловаться' : 'Удалить'));
+            document.body.appendChild(isolated);
+            try {
+                // Native, explicit single-post action. The server validates authorization.
+                HTMLFormElement.prototype.submit.call(isolated);
+            } finally {
+                isolated.remove();
+            }
+        }
+
+        function openPostActionDialog(post, action) {
+            const report = action === 'report';
+            const ctx = getActionContext(post, action);
+            if (!ctx) {
+                alert('Не удалось определить штатную форму для этого действия.');
+                return;
+            }
+            if (document.getElementById('ddh-delete-dialog')) return;
+            const dialog = document.createElement('dialog');
+            dialog.id = 'ddh-delete-dialog';
+            const theme = getComputedStyle(document.body);
+            dialog.style.setProperty('--ddh-dialog-fg', theme.color);
+            if (theme.backgroundColor !== 'rgba(0, 0, 0, 0)' && theme.backgroundColor !== 'transparent') {
+                dialog.style.setProperty('--ddh-dialog-bg', theme.backgroundColor);
+            }
+            dialog.innerHTML = `
+                <form method="dialog" class="ddh-delete-body">
+                    <h3></h3>
+                    <p class="ddh-delete-description"></p>
+                    <label><span></span><input autocomplete="off" required></label>
+                    <p class="ddh-delete-error" hidden></p>
+                    <div class="ddh-delete-buttons">
+                        <button type="button" class="ddh-delete-cancel">Отмена</button>
+                        <button type="submit" class="ddh-delete-confirm"></button>
+                    </div>
+                </form>`;
+            dialog.querySelector('h3').textContent = report ? `Пожаловаться на пост №${ctx.id}?` :
+                action === 'files' ? `Удалить файлы из поста №${ctx.id}?` : `Удалить пост №${ctx.id}?`;
+            dialog.querySelector('.ddh-delete-description').textContent = (action === 'delete' && post.classList.contains('op')
+                ? 'Удаление начального поста может удалить весь тред. ' : '') +
+                'Действие затронет только выбранный пост. Страница может перезагрузиться; файлы, прикреплённые к черновику, не сохраняются.';
+            const input = dialog.querySelector('input');
+            input.type = report ? 'text' : 'password';
+            if (ctx.field.maxLength > 0) input.maxLength = ctx.field.maxLength;
+            dialog.querySelector('label span').textContent = report
+                ? `Причина${input.maxLength > 0 ? ` (до ${input.maxLength} символов)` : ''}` : 'Пароль для удаления';
+            if (!report) {
+                // Reuse a password already filled by the site; never persist it ourselves.
+                input.value = ctx.field.value || document.querySelector('#de-pform form[name="post"] input[type="password"][name="password"]')?.value || '';
+            }
+            const confirm = dialog.querySelector('.ddh-delete-confirm');
+            confirm.textContent = report ? 'Пожаловаться' : 'Удалить';
+            const error = dialog.querySelector('.ddh-delete-error');
+            dialog.querySelector('.ddh-delete-cancel').addEventListener('click', () => dialog.close());
+            dialog.addEventListener('close', () => { input.value = ''; dialog.remove(); }, { once: true });
+            dialog.querySelector('form').addEventListener('submit', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!input.value || confirm.disabled) return;
+                confirm.disabled = true;
+                try {
+                    submitPostAction(post, action, input.value);
+                    dialog.close();
+                } catch (e) {
+                    error.textContent = e.message || 'Не удалось отправить запрос.';
+                    error.hidden = false;
+                    confirm.disabled = false;
+                }
+            });
+            document.body.appendChild(dialog);
+            dialog.showModal();
+            input.focus();
+        }
+
+        function nearTrigger(menu, button) {
+            const m = menu.getBoundingClientRect();
+            const b = button.getBoundingClientRect();
+            return m.width > 0 && m.height > 0 && b.width > 0 && b.height > 0 &&
+                m.left <= b.right + 8 && m.right >= b.left - 8 &&
+                Math.min(Math.abs(m.top - b.bottom), Math.abs(m.bottom - b.top)) <= 18;
+        }
+
+        function augmentMenu(menu) {
+            if (augmentedMenus.has(menu) || !trigger || !isPost(trigger.post) ||
+                !trigger.button.isConnected || !nearTrigger(menu, trigger.button)) return;
+            const items = [...menu.querySelectorAll('.de-menu-item')];
+            const labels = items.map(el => el.textContent.trim());
+            if (!labels.some(text => replyMenuLabels.has(text))) return;
+            const post = trigger.post;
+            const actions = [
+                ['delete', 'Удалить пост'],
+                ['files', 'Удалить прикреплённые файлы'],
+                ['report', 'Пожаловаться']
+            ].filter(([action]) => getActionContext(post, action));
+            if (!actions.length) return;
+            augmentedMenus.add(menu);
+            const before = menu.getBoundingClientRect();
+            const buttonRect = trigger.button.getBoundingClientRect();
+            const above = before.bottom <= buttonRect.top + 2;
+            for (const [action, label] of actions) {
+                const item = document.createElement('div');
+                item.className = 'de-menu-item ddh-delete-action';
+                item.tabIndex = 0;
+                item.setAttribute('role', 'button');
+                item.textContent = label;
+                const activate = event => {
+                    // Do not invoke Dollchan's handler for an unknown menu action.
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    if (!getActionContext(post, action)) return;
+                    openPostActionDialog(post, action);
+                    // Let the native menu close using its own mouseout handler.
+                    menu.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+                };
+                item.addEventListener('click', activate, true);
+                item.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' || event.key === ' ') activate(event);
+                }, true);
+                menu.appendChild(item);
+            }
+            // Dollchan positions the menu before our entries are appended.
+            // Keep an upward-opening menu above its trigger and within viewport.
+            const after = menu.getBoundingClientRect();
+            const top = Number.parseFloat(menu.style.top);
+            const left = Number.parseFloat(menu.style.left);
+            if (Number.isFinite(top)) {
+                const intended = above ? after.top - (after.height - before.height) : after.top;
+                const clamped = Math.max(0, Math.min(intended, Math.max(0, innerHeight - after.height)));
+                menu.style.top = `${top + clamped - after.top}px`;
+            }
+            if (Number.isFinite(left)) {
+                const clamped = Math.max(0, Math.min(after.left, Math.max(0, document.documentElement.clientWidth - after.width)));
+                menu.style.left = `${left + clamped - after.left}px`;
+            }
+        }
+
+        const observer = new MutationObserver(mutations => {
+            for (const mutation of mutations) {
+                for (const node of mutation.addedNodes) {
+                    if (!(node instanceof Element)) continue;
+                    if (node.matches('.de-menu')) augmentMenu(node);
+                    for (const menu of node.querySelectorAll('.de-menu')) augmentMenu(menu);
+                    const enclosing = node.closest('.de-menu');
+                    if (enclosing) augmentMenu(enclosing);
+                }
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    // Lucide "pin" icon (https://lucide.dev/icons/pin), ISC License.
+    // Copyright (c) 2026 Lucide Icons and Contributors
+    // Permission to use, copy, modify, and/or distribute this software for any
+    // purpose with or without fee is hereby granted, provided that the above
+    // copyright notice and this permission notice appear in all copies.
+    // THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+    // WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+    // MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+    // ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+    // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+    // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+    function installPreviewPins() {
+        const PREVIEW = '.de-pview';
+        const NATIVE = '.de-btn-stick, .de-btn-stick-on';
+        const PIN = '.ddh-pview-pin';
+        const MARKER = 'data-ddh-pview-native-pin';
+        const installed = new WeakMap();
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+        const style = document.createElement('style');
+        style.id = 'ddh-preview-pin-css';
+        style.textContent = `
+            .de-pview .ddh-pview-heading {
+                display: grid !important;
+                grid-template-columns: minmax(0, 1fr) 18px !important;
+                column-gap: 4px !important;
+                align-items: start !important;
+                box-sizing: border-box !important;
+                min-width: 22px !important;
+                white-space: normal !important;
+            }
+            .de-pview .ddh-pview-heading-content {
+                display: block !important;
+                min-width: 0 !important;
+                max-width: 100% !important;
+                white-space: normal !important;
+                overflow-wrap: anywhere !important;
+            }
+            .de-pview .ddh-pview-heading-content :is(label, .name, .subject, .trip, .postertrip) {
+                white-space: normal !important;
+                overflow-wrap: anywhere !important;
+            }
+            .de-pview .ddh-pview-heading-content .de-post-btns {
+                white-space: normal !important;
+                max-width: 100% !important;
+                display: inline !important;
+            }
+            .de-pview [${MARKER}] { display: none !important; }
+            .de-pview .ddh-pview-pin {
+                display: inline-flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                align-self: start !important;
+                justify-self: end !important;
+                box-sizing: border-box !important;
+                width: 18px !important; height: 18px !important;
+                min-width: 18px !important; min-height: 18px !important;
+                padding: 2px !important; margin: 0 !important;
+                border: 0 !important; border-radius: 2px !important;
+                background: #858585 !important; color: #fff !important;
+                cursor: pointer !important; float: none !important;
+                box-shadow: none !important; line-height: 1 !important;
+            }
+            .de-pview .ddh-pview-pin:hover { background: #6d6d6d !important; }
+            .de-pview .ddh-pview-pin[aria-pressed="true"] { background: #b83232 !important; }
+            .de-pview .ddh-pview-pin[aria-pressed="true"]:hover { background: #a32626 !important; }
+            .de-pview .ddh-pview-pin:focus-visible { outline: 1px solid currentColor !important; outline-offset: 2px !important; }
+            .de-pview .ddh-pview-pin svg { display: block !important; width: 14px !important; height: 14px !important; pointer-events: none !important; }
+        `;
+        (document.head || document.documentElement).append(style);
+
+        function isLive(preview) {
+            // Dollchan may keep already-deleted previews in the DOM while the
+            // closing animation runs. They are no longer in its live chain.
+            return preview?.isConnected && !preview.classList.contains('de-pview-info') &&
+                !String(preview.style.animationName).includes('de-post-close-');
+        }
+
+        function sync(state) {
+            const pinned = state.native.classList.contains('de-btn-stick-on');
+            state.button.setAttribute('aria-pressed', String(pinned));
+            state.button.title = pinned ? 'Открепить превью' : 'Закрепить превью';
+            state.button.setAttribute('aria-label', state.button.title);
+        }
+
+        function toggleNative(state, pinned) {
+            if (!state?.native.isConnected || !isLive(state.preview)) return;
+            if (state.native.classList.contains('de-btn-stick-on') !== pinned) {
+                // The original control remains in the DOM so Dollchan's own
+                // capture handler can update Pview.isSticky, not just its CSS.
+                state.native.dispatchEvent(new MouseEvent('click', {
+                    bubbles: true, cancelable: true, view: window, button: 0
+                }));
+            }
+            sync(state);
+        }
+
+        function enhance(preview) {
+            if (!isLive(preview)) return;
+            const native = preview.querySelector(NATIVE);
+            const header = preview.querySelector('.intro');
+            if (!native || !header) return;
+            const old = installed.get(preview);
+            if (old?.native === native && old.header === header && old.button.isConnected) return;
+            old?.observer.disconnect();
+            old?.button.remove();
+            if (old && old.native !== native) old.native.removeAttribute(MARKER);
+
+            let content = Array.from(header.children).find(el => el.classList.contains('ddh-pview-heading-content'));
+            if (!content) {
+                content = document.createElement('span');
+                content.className = 'ddh-pview-heading-content';
+                // Keep the original DOM nodes, native event listeners and post
+                // reference elements; just allocate an independent pin column.
+                while (header.firstChild) content.append(header.firstChild);
+                header.append(content);
+            } else {
+                for (const child of Array.from(header.childNodes)) {
+                    if (child !== content && !(child instanceof Element && child.matches(PIN))) content.append(child);
+                }
+            }
+            header.classList.add('ddh-pview-heading');
+            native.setAttribute(MARKER, '');
+
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ddh-pview-pin';
+            const svg = document.createElementNS(SVG_NS, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('aria-hidden', 'true');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '2');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            for (const d of ['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z']) {
+                const path = document.createElementNS(SVG_NS, 'path');
+                path.setAttribute('d', d);
+                svg.append(path);
+            }
+            button.append(svg);
+            header.append(button);
+            const state = { preview, header, native, button, observer: null };
+            state.observer = new MutationObserver(() => sync(state));
+            state.observer.observe(native, { attributes: true, attributeFilter: ['class'] });
+            installed.set(preview, state);
+            sync(state);
+        }
+
+        // Intercept only our visible button. All other preview interactions,
+        // including the actual creation/closing of previews, remain native.
+        document.addEventListener('click', event => {
+            const button = event.target instanceof Element && event.target.closest(PIN);
+            if (!button) return;
+            const state = installed.get(button.closest(PREVIEW));
+            if (!state || state.button !== button) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            toggleNative(state, !state.native.classList.contains('de-btn-stick-on'));
+        }, true);
+        document.addEventListener('mousedown', event => {
+            if (event.button === 0 && event.target instanceof Element && event.target.closest(PIN)) event.preventDefault();
+        }, true);
+
+        document.addEventListener('mouseover', event => {
+            const current = event.target instanceof Element && event.target.closest(PREVIEW);
+            if (!isLive(current)) return;
+            const previous = event.relatedTarget instanceof Element && event.relatedTarget.closest(PREVIEW);
+            if (current === previous) return;
+            // Dollchan appends previews in chain order to the same form.
+            // Returning to an ancestor releases pins farther down this chain
+            // BEFORE Dollchan's own mouseEnter schedules closing its child.
+            // Merely leaving the chain preserves the deepest native sticky pin.
+            for (let next = current.nextElementSibling; next; next = next.nextElementSibling) {
+                if (!next.matches(PREVIEW) || !isLive(next)) continue;
+                const state = installed.get(next);
+                if (state?.native.classList.contains('de-btn-stick-on')) toggleNative(state, false);
+            }
+        }, true);
+
+        const observer = new MutationObserver(records => {
+            const previews = new Set();
+            for (const record of records) {
+                if (record.target instanceof Element) {
+                    const enclosing = record.target.closest(PREVIEW);
+                    if (enclosing) previews.add(enclosing);
+                }
+                for (const node of record.addedNodes) {
+                    if (!(node instanceof Element)) continue;
+                    if (node.matches(PREVIEW)) previews.add(node);
+                    for (const nested of node.querySelectorAll(PREVIEW)) previews.add(nested);
+                }
+                for (const node of record.removedNodes) {
+                    if (!(node instanceof Element)) continue;
+                    const dispose = preview => {
+                        if (preview.isConnected) return;
+                        installed.get(preview)?.observer.disconnect();
+                        installed.delete(preview);
+                    };
+                    if (node.matches(PREVIEW)) dispose(node);
+                    for (const nested of node.querySelectorAll(PREVIEW)) dispose(nested);
+                }
+            }
+            for (const preview of previews) enhance(preview);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        document.querySelectorAll(PREVIEW).forEach(enhance);
+    }
+
+    // Replace the one-way DC navigation link on standalone Vichan pages.
+    // Use the site's own navigation document rather than maintaining a board list.
+    function installBoardSidebar() {
+        const ID = 'ddh-board-sidebar';
+        const TOGGLE = '.dcnavi-toggle a';
+        const STATE_KEY = `${NS}sidebar-open`;
+        const root = document.documentElement;
+        const narrow = matchMedia('(max-width: 760px)');
+        if (document.getElementById(ID) || !document.querySelector(TOGGLE)) return;
+
+        const source = new URL('/index_left.html', location.origin);
+        let open = false;
+        let loaded = false;
+        let loading = false;
+        let lastToggle = null;
+        let nativeFallback = false;
+
+        const style = document.createElement('style');
+        style.id = `${ID}-style`;
+        style.textContent = `
+            html { --ddh-sidebar-width: 250px; }
+            #${ID} {
+                position: fixed !important; inset: 0 auto 0 0;
+                width: var(--ddh-sidebar-width); max-width: calc(100vw - 42px);
+                height: 100%; box-sizing: border-box; margin: 0 !important;
+                background: var(--ddh-sidebar-bg, Canvas); color: inherit;
+                border-right: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+                display: flex; flex-direction: column; z-index: 10005;
+                font: 14px/1.45 Arial, sans-serif; text-align: left;
+            }
+            #${ID}[hidden], #${ID}-backdrop[hidden] { display: none !important; }
+            #${ID} .ddh-sidebar-head {
+                display: flex; align-items: center; justify-content: space-between;
+                flex: none; padding: 9px 10px; gap: 8px;
+                border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+                background: color-mix(in srgb, currentColor 4%, transparent);
+                font-weight: bold;
+            }
+            #${ID} .ddh-sidebar-close {
+                appearance: none; font: 21px/22px Arial, sans-serif; color: inherit !important;
+                border: 0 !important; padding: 0 5px !important; margin: 0 !important;
+                background: transparent !important; cursor: pointer; min-width: 25px;
+            }
+            #${ID} .ddh-sidebar-close:hover { background: color-mix(in srgb, currentColor 10%, transparent) !important; }
+            #${ID} .ddh-sidebar-content {
+                flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
+                padding: 9px 12px 18px; overflow-wrap: anywhere;
+            }
+            #${ID} .ddh-sidebar-content img {
+                display: block !important; max-width: 100% !important; max-height: 180px !important;
+                width: auto !important; height: auto !important; object-fit: contain;
+                margin: 4px auto 10px !important; pointer-events: none !important; cursor: default !important;
+            }
+            #${ID} .ddh-sidebar-content a { text-decoration: none; }
+            #${ID} .ddh-sidebar-content a:hover { text-decoration: underline; }
+            #${ID} .ddh-sidebar-content h1, #${ID} .ddh-sidebar-content h2,
+            #${ID} .ddh-sidebar-content h3, #${ID} .ddh-sidebar-content h4 {
+                font: bold 14px/1.4 Arial, sans-serif; text-align: left; margin: 12px 0 5px;
+            }
+            #${ID} .ddh-sidebar-content ul, #${ID} .ddh-sidebar-content ol { padding-left: 18px; margin: 6px 0 10px; }
+            #${ID} .ddh-sidebar-content li { margin: 3px 0; }
+            #${ID} .ddh-sidebar-content hr { margin: 9px 0; opacity: .5; }
+            #${ID} .ddh-sidebar-content table { max-width: 100%; width: 100%; }
+            #${ID}-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.25); z-index: 10004; }
+            @media (min-width: 761px) {
+                html.ddh-sidebar-open body {
+                    margin-left: calc(var(--ddh-sidebar-base-left, 8px) + var(--ddh-sidebar-width)) !important;
+                    max-width: calc(100% - var(--ddh-sidebar-width) - var(--ddh-sidebar-base-left, 8px) - var(--ddh-sidebar-base-right, 8px));
+                }
+                html.ddh-sidebar-open .boardlist:not(.bottom) {
+                    max-width: calc(100vw - var(--ddh-sidebar-width) - var(--ddh-sidebar-base-left, 8px) - var(--ddh-sidebar-base-right, 8px));
+                    box-sizing: border-box;
+                }
+                html.ddh-sidebar-open #de-thr-navpanel { left: var(--ddh-sidebar-width) !important; }
+            }
+            @media (max-width: 760px) {
+                #${ID}-backdrop:not([hidden]) { display: block; }
+            }
+        `;
+        document.head.appendChild(style);
+
+        const panel = document.createElement('aside');
+        panel.id = ID;
+        panel.hidden = true;
+        panel.setAttribute('aria-label', 'Разделы Dobrochan');
+        const head = document.createElement('div');
+        head.className = 'ddh-sidebar-head';
+        const title = document.createElement('span');
+        title.textContent = 'Разделы';
+        const close = document.createElement('button');
+        close.className = 'ddh-sidebar-close';
+        close.type = 'button';
+        close.textContent = '×';
+        close.title = 'Закрыть панель разделов';
+        close.setAttribute('aria-label', close.title);
+        head.append(title, close);
+        const content = document.createElement('nav');
+        content.className = 'ddh-sidebar-content';
+        content.setAttribute('aria-label', 'Список разделов');
+        panel.append(head, content);
+        const backdrop = document.createElement('div');
+        backdrop.id = `${ID}-backdrop`;
+        backdrop.hidden = true;
+        backdrop.setAttribute('aria-hidden', 'true');
+        document.body.append(backdrop, panel);
+
+        function decorate(anchor) {
+            if (anchor.dataset.ddhSidebarToggle) return;
+            anchor.dataset.ddhSidebarToggle = '1';
+            anchor.textContent = 'разделы';
+            anchor.title = 'Открыть / закрыть панель разделов';
+            anchor.setAttribute('role', 'button');
+            anchor.setAttribute('aria-controls', ID);
+            anchor.setAttribute('aria-expanded', String(open));
+        }
+        function syncToggles() {
+            for (const anchor of document.querySelectorAll(TOGGLE)) {
+                decorate(anchor);
+                anchor.setAttribute('aria-expanded', String(open));
+            }
+        }
+        function updateTheme() {
+            const backgrounds = [getComputedStyle(document.body).backgroundColor, getComputedStyle(root).backgroundColor];
+            const bg = backgrounds.find(color => color && color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)');
+            if (bg) panel.style.setProperty('--ddh-sidebar-bg', bg);
+            else panel.style.removeProperty('--ddh-sidebar-bg');
+        }
+        function setOpen(value, { restoreFocus = false } = {}) {
+            if (value && !open) {
+                const computed = getComputedStyle(document.body);
+                root.style.setProperty('--ddh-sidebar-base-left', computed.marginLeft);
+                root.style.setProperty('--ddh-sidebar-base-right', computed.marginRight);
+                updateTheme();
+            }
+            open = value;
+            root.classList.toggle('ddh-sidebar-open', open);
+            panel.hidden = !open;
+            backdrop.hidden = !open || !narrow.matches;
+            syncToggles();
+            safeSessionSet(STATE_KEY, open ? '1' : '0');
+            if (open && !loaded && !loading) void loadNavigation();
+            if (!open && restoreFocus && lastToggle?.isConnected) lastToggle.focus({ preventScroll: true });
+        }
+
+        // Copy only static, safe markup. No inline event handlers, styles, scripts,
+        // form controls or active image links from the old navigation document.
+        function buildNavigation(doc, base) {
+            const result = document.createDocumentFragment();
+            const blocks = new Set(['div', 'p', 'section', 'nav', 'header', 'footer', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'br', 'hr', 'strong', 'b', 'em', 'i', 'small', 'span', 'pre', 'code']);
+            const blocked = new Set(['script', 'style', 'link', 'meta', 'base', 'iframe', 'frame', 'frameset', 'object', 'embed', 'svg', 'form', 'input', 'textarea', 'button', 'select', 'noscript', 'template', 'audio', 'video']);
+            let boardCount = 0;
+            const parseUrl = (value) => {
+                if (!value || value.trim().startsWith('#')) return null;
+                try {
+                    const url = new URL(value, base);
+                    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url : null;
+                } catch { return null; }
+            };
+            function copyImage(node, dest) {
+                const url = parseUrl(node.getAttribute('src'));
+                if (!url || url.origin !== location.origin) return;
+                const img = document.createElement('img');
+                img.src = url.href;
+                img.alt = node.getAttribute('alt') || '';
+                img.loading = 'lazy';
+                img.draggable = false;
+                dest.append(img);
+            }
+            function copy(node, dest) {
+                if (node.nodeType === Node.TEXT_NODE) {
+                    dest.append(document.createTextNode(node.textContent || ''));
+                    return;
+                }
+                if (node.nodeType !== Node.ELEMENT_NODE) return;
+                const tag = node.localName;
+                if (blocked.has(tag)) return;
+                if (tag === 'img') { copyImage(node, dest); return; }
+                if (tag === 'a') {
+                    // A logo nested inside an anchor becomes a standalone image.
+                    for (const img of node.querySelectorAll('img')) copyImage(img, dest);
+                    const url = parseUrl(node.getAttribute('href'));
+                    const label = (node.textContent || '').trim();
+                    if (!url || !label) return;
+                    const a = document.createElement('a');
+                    a.href = url.href;
+                    a.textContent = label;
+                    if (url.origin !== location.origin || node.getAttribute('target') === '_blank') {
+                        a.target = '_blank';
+                        a.rel = 'noopener noreferrer';
+                    } else {
+                        // The original target="board" refers to a frameset; here
+                        // we navigate the current top-level page instead.
+                        a.target = '_self';
+                        if (node.getAttribute('target') === 'board' ||
+                            /^\/(?:vichan\/)?[a-z0-9_-]+(?:\/(?:index\.html|catalog\.html|\d+\.html)?)?$/i.test(url.pathname)) boardCount++;
+                    }
+                    dest.append(a);
+                    return;
+                }
+                const replacement = tag === 'center' ? 'div' : tag === 'font' ? 'span' : tag;
+                if (blocks.has(replacement)) {
+                    const el = document.createElement(replacement);
+                    for (const child of node.childNodes) copy(child, el);
+                    dest.append(el);
+                } else {
+                    for (const child of node.childNodes) copy(child, dest);
+                }
+            }
+            for (const node of doc.body?.childNodes || []) copy(node, result);
+            if (!boardCount) throw new Error('В документе навигации не найден список досок');
+            return result;
+        }
+        async function loadNavigation() {
+            if (loaded || loading) return;
+            loading = true;
+            content.textContent = 'Загрузка разделов…';
+            content.setAttribute('aria-busy', 'true');
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 12000);
+            try {
+                const response = await fetch(source.href, { credentials: 'same-origin', signal: controller.signal });
+                if (!response.ok || new URL(response.url || source.href).origin !== location.origin) throw new Error(`HTTP ${response.status}`);
+                const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                const nodes = buildNavigation(doc, response.url || source.href);
+                content.replaceChildren(nodes);
+                loaded = true;
+            } catch (error) {
+                warn('Не удалось загрузить список разделов:', error);
+                const message = document.createElement('p');
+                message.textContent = 'Не удалось загрузить список разделов.';
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.textContent = 'Повторить';
+                retry.addEventListener('click', () => void loadNavigation());
+                const fallback = document.createElement('button');
+                fallback.type = 'button';
+                fallback.textContent = 'Штатная навигация';
+                fallback.title = 'Открыть прежнюю шайтан-кнопку (без нового механизма закрытия)';
+                fallback.addEventListener('click', () => {
+                    const anchor = lastToggle?.isConnected ? lastToggle : document.querySelector(TOGGLE);
+                    setOpen(false);
+                    nativeFallback = true;
+                    try { anchor?.click(); } finally { nativeFallback = false; }
+                });
+                content.replaceChildren(message, retry, document.createTextNode(' '), fallback);
+            } finally {
+                clearTimeout(timeout);
+                loading = false;
+                content.removeAttribute('aria-busy');
+            }
+        }
+
+        close.addEventListener('click', () => setOpen(false, { restoreFocus: true }));
+        backdrop.addEventListener('click', () => setOpen(false));
+        narrow.addEventListener('change', () => { backdrop.hidden = !open || !narrow.matches; });
+        // Delegation also supports boardlists recreated by the site.
+        document.addEventListener('click', event => {
+            const anchor = event.target instanceof Element && event.target.closest(TOGGLE);
+            if (!anchor || nativeFallback || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            lastToggle = anchor;
+            setOpen(!open);
+        }, true);
+        document.addEventListener('keydown', event => {
+            const anchor = event.target instanceof Element && event.target.closest(TOGGLE);
+            if (anchor && event.key === ' ') {
+                event.preventDefault();
+                anchor.click();
+            } else if (open && event.key === 'Escape' && (panel.contains(document.activeElement) || narrow.matches)) {
+                // Do not steal Escape from the reply form / Dollchan on desktop.
+                event.preventDefault();
+                setOpen(false, { restoreFocus: true });
+            }
+        }, true);
+        content.addEventListener('click', event => {
+            if (narrow.matches && event.target instanceof Element && event.target.closest('a') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) setOpen(false);
+        });
+        const observer = new MutationObserver(records => {
+            for (const record of records) {
+                for (const node of record.addedNodes) {
+                    if (!(node instanceof Element) || node.closest(`#${ID}`)) continue;
+                    if (node.matches(TOGGLE)) decorate(node);
+                    node.querySelectorAll(TOGGLE).forEach(decorate);
+                }
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        // Observe only theme attributes/stylesheets, not the thread itself.
+        const themeObserver = new MutationObserver(() => { if (open) updateTheme(); });
+        themeObserver.observe(root, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+        themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-stylesheet', 'style'] });
+        document.addEventListener('load', event => { if (open && event.target instanceof HTMLLinkElement && event.target.rel === 'stylesheet') updateTheme(); }, true);
+        syncToggles();
+        if (safeSessionGet(STATE_KEY) === '1' && !narrow.matches) setOpen(true);
+    }
+
     async function init() {
         tabId = getOrCreateTabId();
 
@@ -1799,8 +2674,28 @@
 
     try {
         installPostIndicators();
+        installPostColors();
     } catch (error) {
         warn('Не удалось включить индикаторы постов:', error);
+    }
+
+    if (location.pathname.startsWith('/vichan/')) {
+        try {
+            installBoardSidebar();
+        } catch (error) {
+            warn('Не удалось включить панель разделов:', error);
+        }
+        try {
+            installPostActions();
+        } catch (error) {
+            warn('Не удалось включить действия в меню постов:', error);
+        }
+    }
+
+    try {
+        installPreviewPins();
+    } catch (error) {
+        warn('Не удалось включить закрепление превью:', error);
     }
 
     // Keep the original draft-history scope; the independent indicators also
