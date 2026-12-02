@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dobrochan Utils
 // @namespace    https://rf.dobrochan.net/
-// @version      0.3.8
+// @version      0.3.9
 // @description  Дополнения к Dollchan: история черновиков, метки и подсветка постов, скролл-карта, закрепление превью, удаление собственных постов/файлов, жалобы и панель разделов на Dobrochan.
 // @author       Dobrochan userscript
 // @match        *://rf.dobrochan.net/vichan/*
@@ -28,6 +28,8 @@
     const PULSE_KEY = `${NS}pulse`;
     const SESSION_TAB_KEY = `${NS}tab-id`;
     const SESSION_DRAFT_KEY = `${NS}current-draft-id`;
+    const POST_ACTION_RETURN_KEY = `${NS}post-action-return`;
+    const POST_ACTION_RETURN_TTL_MS = 120000;
     const BC_NAME = 'dobrochan-draft-history-v1';
     const LOCK_NAME = 'dobrochan-draft-history-claim-v1';
 
@@ -1848,6 +1850,61 @@
         document.head.appendChild(style);
     }
 
+    function forgetPostActionReturn() {
+        try {
+            sessionStorage.removeItem(POST_ACTION_RETURN_KEY);
+            return true;
+        } catch { return false; }
+    }
+
+    function rememberPostActionReturn(ctx, action) {
+        forgetPostActionReturn();
+        if (action !== 'delete' && action !== 'files') return;
+        const thread = location.pathname.match(/^\/vichan\/([a-zA-Z0-9_-]+)\/res\/(\d+)\.html$/);
+        if (!thread || thread[1] !== ctx.board) return;
+        // Deleting the opening post also deletes its thread. File-only deletion
+        // of the opening post leaves the thread available for the return.
+        if (action === 'delete' && ctx.id === thread[2]) return;
+        try {
+            sessionStorage.setItem(POST_ACTION_RETURN_KEY, JSON.stringify({
+                url: location.href,
+                board: ctx.board,
+                createdAt: Date.now()
+            }));
+        } catch {
+            throw new Error('Не удалось запомнить страницу для возврата. Разрешите хранилище для этого сайта и повторите действие.');
+        }
+    }
+
+    function completePostActionReturn() {
+        let saved;
+        try { saved = sessionStorage.getItem(POST_ACTION_RETURN_KEY); } catch { return false; }
+        if (!saved) return false;
+        // Consume on the first new document, including a server error page.
+        // The intermediate board page must not start a new draft-history scope.
+        if (!forgetPostActionReturn()) return false;
+        let data, target;
+        try {
+            data = JSON.parse(saved);
+            target = new URL(data.url);
+        } catch { return false; }
+        const age = Date.now() - data.createdAt;
+        const thread = target.pathname.match(/^\/vichan\/([a-zA-Z0-9_-]+)\/res\/(\d+)\.html$/);
+        if (!Number.isFinite(data.createdAt) || age < 0 || age > POST_ACTION_RETURN_TTL_MS ||
+            target.origin !== location.origin || target.username || target.password ||
+            !thread || thread[1] !== data.board) return false;
+        const board = data.board;
+        const landings = new Set([
+            '/', '/index.html', '/vichan/', '/vichan/index.html',
+            `/${board}`, `/${board}/`, `/${board}/index.html`,
+            `/vichan/${board}`, `/vichan/${board}/`, `/vichan/${board}/index.html`
+        ]);
+        // In particular, leave post.php and its password/error response visible.
+        if (!landings.has(location.pathname) || location.search) return false;
+        location.replace(target.href);
+        return true;
+    }
+
     // Extend Dollchan's own post-reply menu without replacing its handlers.
     // The site validates deletion passwords and handles individual reports.
     function installPostActions() {
@@ -1974,7 +2031,11 @@
             document.body.appendChild(isolated);
             try {
                 // Native, explicit single-post action. The server validates authorization.
+                rememberPostActionReturn(ctx, action);
                 HTMLFormElement.prototype.submit.call(isolated);
+            } catch (error) {
+                forgetPostActionReturn();
+                throw error;
             } finally {
                 isolated.remove();
             }
@@ -2674,6 +2735,12 @@
         setTimeout(sweepAbandonedDrafts, ABANDON_SWEEP_DELAY_MS);
 
         log(`Запущен для ${scope.key}; tabId=${tabId}; currentDraft=${currentDraftId || 'none'}.`);
+    }
+
+    try {
+        if (completePostActionReturn()) return;
+    } catch (error) {
+        warn('Не удалось вернуться в тред после удаления:', error);
     }
 
     try {

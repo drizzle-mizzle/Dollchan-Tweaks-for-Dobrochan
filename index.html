@@ -42,7 +42,7 @@
     .install:hover { background: var(--button-hover); text-decoration: none; }
     nav ul { margin-bottom: 22px; }
     section[id], h3[id] { scroll-margin-top: 16px; }
-    main img { display: block; width: 100%; height: auto; margin: 16px 0; border: 1px solid var(--border); border-radius: 5px; }
+    main img { display: block; width: auto; max-width: 100%; height: auto; margin: 16px 0; border: 1px solid var(--border); border-radius: 5px; }
     footer { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 30px; color: var(--muted); font-size: 13px; }
     footer p { margin: 0 0 8px; }
     @media(max-width: 600px) { .page { width: calc(100% - 28px); padding-top: 24px; } h2 { font-size: 21px; } }
@@ -51,7 +51,7 @@
 <body>
   <div class="page">
     <header>
-      <p class="version">Userscript для Tampermonkey · v0.3.8</p>
+      <p class="version">Userscript для Tampermonkey · v0.3.9</p>
       <h1>Dollchan Tweaks for Dobrochan</h1>
       <div class="lead"><p>Набор дополнений к <a href="https://dollchan.net/extension/">Dollchan</a> для <a href="https://rf.dobrochan.net/vichan/b/">Dobrochan</a>.</p></div>
     </header>
@@ -90,10 +90,12 @@
         <section aria-labelledby="скролл-карта">
           <h3 id="скролл-карта">Скролл-карта</h3>
 <p>Полоса рядом со скроллбаром: зелёные отметки — ответы на ваши посты, рыжие — собственные посты. Клик по отметке перемещает к посту, по пустому месту — к соответствующей позиции страницы.</p>
+<p><img src="./docs/images/scroll-map.jpg" alt="Отметки своих постов и ответов на скролл-карте" loading="lazy" /></p>
         </section>
         <section aria-labelledby="закрепление-превью">
           <h3 id="закрепление-превью">Закрепление превью</h3>
 <p>Булавка удерживает превью и его родительские окна открытыми. Можно закрепить несколько окон. При возвращении к более раннему превью последующие закрываются.</p>
+<p><img src="./docs/images/preview-pin.jpg" alt="Булавка закрепления превью" loading="lazy" /></p>
         </section>
         <section aria-labelledby="действия-с-постами">
           <h3 id="действия-с-постами">Действия с постами</h3>
@@ -103,6 +105,7 @@
 <li><strong>Пожаловаться</strong> — для любого поста, с причиной до 30 символов.</li>
 </ul>
 <p>Действия могут перезагрузить страницу.</p>
+<p><img src="./docs/images/post-actions.png" alt="Удаление и жалобы в меню поста" loading="lazy" /></p>
         </section>
         <section aria-labelledby="панель-разделов">
           <h3 id="панель-разделов">Панель разделов</h3>
