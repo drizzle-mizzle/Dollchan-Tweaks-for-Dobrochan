@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Dobrochan Utils
 // @namespace    https://rf.dobrochan.net/
-// @version      0.3.5
-// @description  Дополнения к Dollchan: история черновиков, метки и подсветка постов, скролл-карта, закрепление превью, удаление собственных постов/файлов и жалобы на Dobrochan.
+// @version      0.3.6
+// @description  Дополнения к Dollchan: история черновиков, метки и подсветка постов, скролл-карта, закрепление превью, удаление собственных постов/файлов, жалобы и панель разделов на Dobrochan.
 // @author       Dobrochan userscript
 // @match        *://rf.dobrochan.net/vichan/*
 // @match        https://rf.dobrochan.net/*
@@ -2138,17 +2138,21 @@
         const PIN = '.ddh-pview-pin';
         const MARKER = 'data-ddh-pview-native-pin';
         const installed = new WeakMap();
+        const RETURN_DELAY_MS = 200;
+        let returnTimer = 0;
+        let hoveredPreview = null;
+        let refreshingNativeHover = false;
         const SVG_NS = 'http://www.w3.org/2000/svg';
         const style = document.createElement('style');
         style.id = 'ddh-preview-pin-css';
         style.textContent = `
             .de-pview .ddh-pview-heading {
                 display: grid !important;
-                grid-template-columns: minmax(0, 1fr) 22px !important;
+                grid-template-columns: minmax(0, 1fr) 13px !important;
                 column-gap: 4px !important;
                 align-items: start !important;
                 box-sizing: border-box !important;
-                min-width: 26px !important;
+                min-width: 17px !important;
                 white-space: normal !important;
             }
             .de-pview .ddh-pview-heading-content {
@@ -2175,9 +2179,9 @@
                 align-self: start !important;
                 justify-self: end !important;
                 box-sizing: border-box !important;
-                width: 22px !important; height: 22px !important;
-                min-width: 22px !important; min-height: 22px !important;
-                padding: 2px !important; margin: 0 !important;
+                width: 13px !important; height: 13px !important;
+                min-width: 13px !important; min-height: 13px !important;
+                padding: 1px !important; margin: 0 !important;
                 border: 0 !important; border-radius: 2px !important;
                 background: #858585 !important; color: #fff !important;
                 cursor: pointer !important; float: none !important;
@@ -2187,7 +2191,7 @@
             .de-pview .ddh-pview-pin[aria-pressed="true"] { background: #b83232 !important; }
             .de-pview .ddh-pview-pin[aria-pressed="true"]:hover { background: #a32626 !important; }
             .de-pview .ddh-pview-pin:focus-visible { outline: 1px solid currentColor !important; outline-offset: 2px !important; }
-            .de-pview .ddh-pview-pin svg { display: block !important; width: 16px !important; height: 16px !important; pointer-events: none !important; }
+            .de-pview .ddh-pview-pin svg { display: block !important; width: 11px !important; height: 11px !important; pointer-events: none !important; }
         `;
         (document.head || document.documentElement).append(style);
 
@@ -2289,21 +2293,80 @@
             if (event.button === 0 && event.target instanceof Element && event.target.closest(PIN)) event.preventDefault();
         }, true);
 
-        document.addEventListener('mouseover', event => {
-            const current = event.target instanceof Element && event.target.closest(PREVIEW);
-            if (!isLive(current)) return;
-            const previous = event.relatedTarget instanceof Element && event.relatedTarget.closest(PREVIEW);
-            if (current === previous) return;
-            // Dollchan appends previews in chain order to the same form.
-            // Returning to an ancestor releases pins farther down this chain
-            // BEFORE Dollchan's own mouseEnter schedules closing its child.
-            // Merely leaving the chain preserves the deepest native sticky pin.
+        function previewOf(node) {
+            return node instanceof Element ? node.closest(PREVIEW) : null;
+        }
+
+        function cancelReturn() {
+            clearTimeout(returnTimer);
+            returnTimer = 0;
+        }
+
+        function pinnedDescendants(current) {
+            const result = [];
+            // Dollchan appends the live previews in chain order to one form.
             for (let next = current.nextElementSibling; next; next = next.nextElementSibling) {
                 if (!next.matches(PREVIEW) || !isLive(next)) continue;
                 const state = installed.get(next);
-                if (state?.native.classList.contains('de-btn-stick-on')) toggleNative(state, false);
+                if (state?.native.classList.contains('de-btn-stick-on')) result.push(state);
             }
+            return result;
+        }
+
+        function scheduleReturn(current) {
+            cancelReturn();
+            if (!pinnedDescendants(current).length) return;
+            // A nested preview can be exited only by briefly crossing its
+            // parent. Do not interpret that passage as a return to the parent.
+            returnTimer = setTimeout(() => {
+                returnTimer = 0;
+                if (hoveredPreview !== current || !isLive(current) || !current.matches(':hover')) return;
+                const descendants = pinnedDescendants(current);
+                if (!descendants.length) return;
+                descendants.forEach(state => toggleNative(state, false));
+
+                // Native linksOut may have expired while the pins were still
+                // on. Restart its normal close timer on the hovered preview.
+                refreshingNativeHover = true;
+                try {
+                    current.dispatchEvent(new MouseEvent('mouseover', {
+                        bubbles: true, cancelable: true, relatedTarget: null
+                    }));
+                } finally {
+                    refreshingNativeHover = false;
+                }
+            }, RETURN_DELAY_MS);
+        }
+
+        document.addEventListener('mouseover', event => {
+            if (refreshingNativeHover) return;
+            const current = previewOf(event.target);
+            if (current === previewOf(event.relatedTarget)) return;
+            cancelReturn();
+            hoveredPreview = isLive(current) ? current : null;
+            if (hoveredPreview) scheduleReturn(hoveredPreview);
         }, true);
+        document.addEventListener('mouseout', event => {
+            const current = previewOf(event.target);
+            if (current !== hoveredPreview || current === previewOf(event.relatedTarget)) return;
+            cancelReturn();
+            hoveredPreview = null;
+        }, true);
+        document.addEventListener('mousemove', event => {
+            // Passing across a wide parent can take longer than the delay.
+            // Commit the return only after the pointer pauses inside it.
+            if (returnTimer && previewOf(event.target) === hoveredPreview) scheduleReturn(hoveredPreview);
+        }, { capture: true, passive: true });
+        window.addEventListener('blur', () => {
+            cancelReturn();
+            hoveredPreview = null;
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                cancelReturn();
+                hoveredPreview = null;
+            }
+        });
 
         const observer = new MutationObserver(records => {
             const previews = new Set();
@@ -2332,6 +2395,203 @@
         });
         observer.observe(document.body, { childList: true, subtree: true });
         document.querySelectorAll(PREVIEW).forEach(enhance);
+    }
+
+    function installBoardSidebar() {
+        const STYLE_ID = 'ddh-native-sidebar-css';
+        if (document.getElementById(STYLE_ID) || !document.body) return;
+
+        const PANEL = 'body > .dcnavi';
+        const toggles = [];
+        const knownToggles = new WeakSet();
+        let panel = null;
+        let isClosed = false;
+        let savedScrollTop = 0;
+        let panelDisplay = null;
+        let layout = [];
+
+        const style = document.createElement('style');
+        style.id = STYLE_ID;
+        style.textContent = `
+            .dcnavi > .ddh-sidebar-close {
+                position: absolute !important; top: 3px !important; right: 3px !important;
+                width: 18px !important; height: 18px !important;
+                min-width: 0 !important; min-height: 0 !important;
+                box-sizing: border-box !important; margin: 0 !important; padding: 0 !important;
+                border: 0 !important; border-radius: 2px !important;
+                background: transparent !important; color: inherit !important;
+                font: 18px/18px Arial, sans-serif !important;
+                cursor: pointer !important; z-index: 1;
+            }
+            .dcnavi > .ddh-sidebar-close:hover { background: #0001 !important; }
+            .dcnavi > .ddh-sidebar-close:focus-visible { outline: 1px solid currentColor; }
+        `;
+        (document.head || document.documentElement).append(style);
+
+        const readProperty = (element, name) => ({
+            value: element.style.getPropertyValue(name),
+            priority: element.style.getPropertyPriority(name)
+        });
+        function writeProperty(element, name, property) {
+            if (property.value) element.style.setProperty(name, property.value, property.priority);
+            else element.style.removeProperty(name);
+        }
+
+        function rememberLayout(alreadyOpen) {
+            const targets = [
+                [document.body, { 'margin-left': '220px' }],
+                [document.querySelector('.boardlist:not(.bottom)'), {
+                    'margin-left': '210px', 'padding-left': '0.5em', 'padding-right': '0.5em'
+                }]
+            ];
+            layout = [];
+            for (const [element, nativeOpenValues] of targets) {
+                if (!element) continue;
+                for (const [name, nativeOpenValue] of Object.entries(nativeOpenValues)) {
+                    const current = readProperty(element, name);
+                    // A late start can see only the open layout. Remove only
+                    // the native values verified in Dobrochan's saved HTML.
+                    const closed = alreadyOpen && current.value === nativeOpenValue && !current.priority
+                        ? { value: '', priority: '' } : current;
+                    layout.push({ element, name, closed, open: current });
+                }
+            }
+        }
+
+        function rememberToggles() {
+            for (const element of document.querySelectorAll('.boardlist .dcnavi-toggle')) {
+                if (knownToggles.has(element)) continue;
+                knownToggles.add(element);
+                const marker = document.createComment('ddh-sidebar-toggle');
+                element.before(marker);
+                toggles.push({ element, marker, parent: element.parentNode });
+            }
+        }
+
+        function createMissingToggle(boardlist) {
+            // dcInitNavi removes both native switches. Recreate only that tiny
+            // original control when the userscript started after their removal.
+            const element = document.createElement('span');
+            element.className = 'dcnavi-toggle';
+            const link = document.createElement('a');
+            link.href = '#';
+            link.textContent = 'шайтан-кнопка';
+            element.append('[ ', link, ' ]');
+            const marker = document.createComment('ddh-sidebar-toggle');
+            boardlist.append(' ', marker);
+            knownToggles.add(element);
+            toggles.push({ element, marker, parent: boardlist });
+        }
+
+        function restoreToggles() {
+            rememberToggles();
+            for (const boardlist of document.querySelectorAll('.boardlist')) {
+                if (!toggles.some(item => item.parent === boardlist)) createMissingToggle(boardlist);
+            }
+            for (const { element, marker, parent } of toggles) {
+                if (!parent.isConnected || element.isConnected) continue;
+                if (marker.isConnected) marker.after(element);
+                else parent.append(element);
+            }
+        }
+
+        function disableLogoExpansion(root) {
+            for (const image of root.querySelectorAll('.horo_logo img[onclick]')) {
+                if (!/^\s*this\.src\s*=\s*['"]\/logo3\.png['"]\s*;?\s*$/.test(image.getAttribute('onclick'))) continue;
+                image.removeAttribute('onclick');
+                if (new URL(image.src, document.baseURI).pathname === '/logo3.png') {
+                    image.setAttribute('src', '/logo.png');
+                }
+            }
+        }
+
+        function closePanel() {
+            if (!panel?.isConnected || isClosed) return;
+            const returnFocus = panel.contains(document.activeElement);
+            for (const item of layout) {
+                item.open = readProperty(item.element, item.name);
+                writeProperty(item.element, item.name, item.closed);
+            }
+            panelDisplay = readProperty(panel, 'display');
+            savedScrollTop = panel.scrollTop;
+            panel.style.setProperty('display', 'none', 'important');
+            isClosed = true;
+            restoreToggles();
+            if (returnFocus) {
+                toggles.find(item => item.element.isConnected)?.element.querySelector('a')?.focus({ preventScroll: true });
+            }
+            window.dispatchEvent(new Event('resize'));
+        }
+
+        function openPanel() {
+            if (!panel?.isConnected || !isClosed) return;
+            for (const item of layout) writeProperty(item.element, item.name, item.open);
+            writeProperty(panel, 'display', panelDisplay);
+            panel.scrollTop = savedScrollTop;
+            isClosed = false;
+            // Keep the native open-state layout, including its absent switches.
+            for (const { element } of toggles) element.remove();
+            window.dispatchEvent(new Event('resize'));
+        }
+
+        function enhance(candidate) {
+            if (!candidate?.isConnected) return;
+            if (panel !== candidate) {
+                panel = candidate;
+                isClosed = false;
+            }
+            disableLogoExpansion(panel);
+            if (Array.from(panel.children).some(child => child.classList.contains('ddh-sidebar-close'))) return;
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'ddh-sidebar-close';
+            close.textContent = '×';
+            close.title = 'Закрыть панель разделов';
+            close.setAttribute('aria-label', close.title);
+            close.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                closePanel();
+            });
+            panel.append(close);
+        }
+
+        const initial = document.querySelector(PANEL);
+        // dcInitNavi may already have shifted the page and removed its switches
+        // while the request for the panel's HTML is still in flight.
+        const openingAlready = !!initial || (!document.querySelector('.dcnavi-toggle') &&
+            document.body.style.marginLeft === '220px' &&
+            document.querySelector('.boardlist:not(.bottom)')?.style.marginLeft === '210px');
+        rememberLayout(openingAlready);
+        rememberToggles();
+        if (initial) enhance(initial);
+
+        document.addEventListener('click', event => {
+            if (!(event.target instanceof Element) || !event.target.closest('.dcnavi-toggle a')) return;
+            if (panel?.isConnected) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                if (isClosed) openPanel();
+                else closePanel();
+            } else {
+                // Let the first opening load the native panel normally.
+                rememberLayout(false);
+                rememberToggles();
+            }
+        }, true);
+
+        const observer = new MutationObserver(mutations => {
+            for (const mutation of mutations) {
+                for (const node of mutation.addedNodes) {
+                    if (!(node instanceof Element)) continue;
+                    if (node.matches(PANEL)) enhance(node);
+                    for (const candidate of node.querySelectorAll(PANEL)) enhance(candidate);
+                    const enclosing = node.closest(PANEL);
+                    if (enclosing) disableLogoExpansion(enclosing);
+                }
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
     }
 
     async function init() {
@@ -2399,6 +2659,12 @@
         installPreviewPins();
     } catch (error) {
         warn('Не удалось включить закрепление превью:', error);
+    }
+
+    try {
+        installBoardSidebar();
+    } catch (error) {
+        warn('Не удалось включить закрытие панели разделов:', error);
     }
 
     // Keep the original draft-history scope; the independent indicators also
