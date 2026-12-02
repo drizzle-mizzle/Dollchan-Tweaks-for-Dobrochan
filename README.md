@@ -2,7 +2,7 @@
 
 Набор дополнений к [Dollchan](https://dollchan.net/extension/) для [Dobrochan](https://rf.dobrochan.net/vichan/b/).
 
-Версия: **0.3.6**.
+Версия: **0.3.7**.
 
 ## Установка
 

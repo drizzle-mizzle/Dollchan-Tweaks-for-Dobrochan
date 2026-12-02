@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dobrochan Utils
 // @namespace    https://rf.dobrochan.net/
-// @version      0.3.6
+// @version      0.3.7
 // @description  Дополнения к Dollchan: история черновиков, метки и подсветка постов, скролл-карта, закрепление превью, удаление собственных постов/файлов, жалобы и панель разделов на Dobrochan.
 // @author       Dobrochan userscript
 // @match        *://rf.dobrochan.net/vichan/*
@@ -2146,6 +2146,9 @@
         const style = document.createElement('style');
         style.id = 'ddh-preview-pin-css';
         style.textContent = `
+            .de-pview.de-mypost {
+                box-shadow: 6px 0 2px -2px rgba(97, 107, 134, .25), -6px 0 2px -2px rgba(97, 107, 134, .25) !important;
+            }
             .de-pview .ddh-pview-heading {
                 display: grid !important;
                 grid-template-columns: minmax(0, 1fr) 13px !important;
@@ -2153,6 +2156,7 @@
                 align-items: start !important;
                 box-sizing: border-box !important;
                 min-width: 17px !important;
+                padding-right: 3px !important;
                 white-space: normal !important;
             }
             .de-pview .ddh-pview-heading-content {
@@ -2181,7 +2185,7 @@
                 box-sizing: border-box !important;
                 width: 13px !important; height: 13px !important;
                 min-width: 13px !important; min-height: 13px !important;
-                padding: 1px !important; margin: 0 !important;
+                padding: 2px !important; margin: 0 !important;
                 border: 0 !important; border-radius: 2px !important;
                 background: #858585 !important; color: #fff !important;
                 cursor: pointer !important; float: none !important;
@@ -2191,7 +2195,7 @@
             .de-pview .ddh-pview-pin[aria-pressed="true"] { background: #b83232 !important; }
             .de-pview .ddh-pview-pin[aria-pressed="true"]:hover { background: #a32626 !important; }
             .de-pview .ddh-pview-pin:focus-visible { outline: 1px solid currentColor !important; outline-offset: 2px !important; }
-            .de-pview .ddh-pview-pin svg { display: block !important; width: 11px !important; height: 11px !important; pointer-events: none !important; }
+            .de-pview .ddh-pview-pin svg { display: block !important; width: 9px !important; height: 9px !important; pointer-events: none !important; }
         `;
         (document.head || document.documentElement).append(style);
 
